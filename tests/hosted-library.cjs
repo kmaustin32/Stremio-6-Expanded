@@ -18,6 +18,21 @@ const injected = ['next_episode.js','fork-lists.js','library_adapter.js','episod
         page.setDefaultTimeout(15000);
         const pageErrors = [];
         page.on('pageerror', error => pageErrors.push(error.message));
+        const metadataCalls = [];
+        await page.route(/^https:\/\/v3-cinemeta\.strem\.io\/meta\/(movie\/tt10[14]|series\/tt103)\.json$/, async route => {
+            const id = /tt\d+/.exec(route.request().url())[0];
+            metadataCalls.push(id);
+            const meta = {
+                tt101:{imdbRating:'8.7', releaseInfo:'2022', released:'2022-10-12T00:00:00Z'},
+                tt104:{imdbRating:'8.7', releaseInfo:'2019'},
+            }[id];
+            await route.fulfill({status:meta ? 200 : 404, headers:{'Access-Control-Allow-Origin':'*'}, json:{meta}});
+        });
+        await page.route('https://kitsu.app/api/edge/anime/2?*', async route => {
+            metadataCalls.push('kitsu:2');
+            await route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},
+                json:{data:{attributes:{averageRating:'93.21',startDate:'2022-02-10'}}}});
+        });
         await page.route('https://library-art.test/**', route => route.fulfill(route.request().url().includes('broken')
             ? {status:404,body:'missing'} : {contentType:'image/svg+xml',body:'<svg xmlns="http://www.w3.org/2000/svg" width="100" height="150"><rect width="100" height="150" fill="#7272c2"/></svg>'}));
         const findFixtureIds = `(window.webpackChunkstremio ||= []).push([['fixture-ids'], {}, require => {
@@ -59,11 +74,13 @@ const injected = ['next_episode.js','fork-lists.js','library_adapter.js','episod
                 {_id:'tt103',name:'Zeta',type:'series',posterShape:'poster',watched:false,removed:false,temp:false,
                     state:{timesWatched:0},deepLinks:{metaDetailsVideos:'stremio:///detail/series/tt103'}},
             ];
+            const savedOnly = {_id:'tt104',name:'Beta Movie',type:'movie',posterShape:'poster',
+                removed:false,temp:false,state:{timesWatched:0}};
             function seed() {
                 localStorage.setItem('profile', JSON.stringify(profile));
                 localStorage.setItem('stremio-fork-anime-imdb-index-v1', JSON.stringify({fetchedAt:Date.now(),ids:['tt99999999']}));
                 localStorage.setItem('library', JSON.stringify({uid:'fixture',
-                    items:Object.fromEntries(movies.map(item=>[item._id,item]))}));
+                    items:Object.fromEntries([...movies, savedOnly].map(item=>[item._id,item]))}));
             }
             (window.webpackChunkstremio ||= []).push([['fixture-layer'],{}, require => {
                 for (const [id,factory] of Object.entries(require.m)) {
@@ -149,8 +166,45 @@ const injected = ['next_episode.js','fork-lists.js','library_adapter.js','episod
         });
         const sortedCards = await page.locator('[class*="meta-item-container-"]').allTextContents();
         assert.ok(sortedCards[0].includes('Anime Two') && sortedCards[1].includes('Alpha'), sortedCards);
+        assert.deepEqual(metadataCalls, [], 'Existing sorts must not fetch title metadata');
+        const sortMenu = toolbar.locator('.fork-library-sort');
+        const cardSelector = '[class*="meta-item-container-"]';
+        const assertOrder = expected => page.waitForFunction(({selector, titles}) => {
+            const cards = [...document.querySelectorAll(selector)];
+            return cards.length === titles.length && titles.every((name, index) => cards[index].textContent.includes(name));
+        }, {selector:cardSelector, titles:expected});
+        const chooseOrder = async (label, value) => {
+            await sortMenu.click();
+            await page.getByText(label,{exact:true}).click();
+            await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('forkSort') === value);
+        };
+        await sortMenu.click();
+        const orderLabels = await page.locator('[class*="option-"][class*="button-container-"]').allTextContents();
+        assert.deepEqual(orderLabels, ['A–Z', 'Z–A', 'Last Watched', 'Highest Rated', 'Newest', 'Oldest', 'Watched', 'Not Watched']);
+        await page.getByText('Highest Rated',{exact:true}).click();
+        await page.waitForURL(url => url.hash.includes('forkSort=highest-rated') && url.hash.includes('forkList=anime'));
+        await assertOrder(['Anime Two', 'Alpha']);
+        await chooseOrder('Newest', 'newest');
+        await assertOrder(['Alpha', 'Anime Two']);
+        await chooseOrder('Oldest', 'oldest');
+        await assertOrder(['Anime Two', 'Alpha']);
+        assert.deepEqual(metadataCalls.slice().sort(), ['kitsu:2', 'tt101'], 'Changing sort reuses metadata from the selected list');
+        await toolbar.locator('.fork-library-type').click();
+        await page.getByText(/^Movies?$/).click();
+        await page.waitForURL(url => url.hash.startsWith('#/library/movie?') && url.hash.includes('forkSort=oldest'));
+        await assertOrder(['Alpha']);
+        await toolbar.locator('.fork-library-type').click();
+        await page.locator('[class*="option-"][class*="button-container-"]').filter({hasText:/^All$/}).click();
+        await page.waitForURL(url => url.hash.startsWith('#/library?'));
+        await assertOrder(['Anime Two', 'Alpha']);
         await listChips.getByText('All',{exact:true}).click();
         await page.waitForURL('**/*forkList=all*');
+        await assertOrder(['Beta Movie', 'Anime Two', 'Alpha', 'Zeta']);
+        await chooseOrder('Highest Rated', 'highest-rated');
+        await assertOrder(['Anime Two', 'Alpha', 'Beta Movie', 'Zeta']);
+        await chooseOrder('Newest', 'newest');
+        await assertOrder(['Alpha', 'Anime Two', 'Beta Movie', 'Zeta']);
+        assert.deepEqual(metadataCalls.slice().sort(), ['kitsu:2', 'tt101', 'tt103', 'tt104']);
         await alpha.locator('a').first().click({modifiers:['Control']});
         const zeta = page.locator('[class*="meta-item-container-"]').filter({hasText:'Zeta'}).last();
         await zeta.locator('a').first().click({modifiers:['Control']});
@@ -201,7 +255,7 @@ const injected = ['next_episode.js','fork-lists.js','library_adapter.js','episod
         assert.ok(restored.lists.some(list => list.name === 'Weekend'));
         await backup.getByRole('button',{name:'Done'}).click();
         assert.deepEqual(pageErrors, [], 'The hosted Library must render without uncaught errors');
-        console.log('PASS: hosted Library menus, watched filters, list creation, export, restore preview and actual saved memberships.');
+        console.log('PASS: hosted Library menus, rating and release sorts, watched filters, export and restore.');
     } catch (error) {
         console.error(error);
         process.exitCode = 1;

@@ -5,7 +5,44 @@ const vm = require('node:vm');
 const path = require('node:path');
 const assets = path.join(__dirname, '../src/stremio_app/ezra_assets');
 const {install} = require(path.join(assets, 'library_adapter.js'));
-const {decodeLists, classifyLists, moveTitles, previewListImport} = require(path.join(assets, 'fork-lists.js'));
+const {decodeLists, classifyLists, moveTitles, previewListImport, titleMetadata, compareMetadata, createTitleLookup} =
+    require(path.join(assets, 'fork-lists.js'));
+
+test('release sorting uses the original year, prefers exact dates and puts missing values last', () => {
+    const regional = titleMetadata({imdbRating:'7.9',releaseInfo:'2000–2004',released:'2002-08-31T00:00:00Z'});
+    const exact = titleMetadata({imdbRating:'10',year:2000,released:'2000-10-16T00:00:00Z'});
+    const invalid = titleMetadata({imdbRating:'',released:'2000-02-31'});
+    assert.deepEqual(regional, {rating:7.9,releaseDate:20000000});
+    assert.deepEqual(exact, {rating:10,releaseDate:20001016});
+    assert.deepEqual(invalid, {rating:null,releaseDate:null});
+    for (const sort of ['newest', 'oldest', 'highest-rated']) {
+        assert.ok(compareMetadata(exact, regional, sort) < 0);
+        assert.ok(compareMetadata(regional, invalid, sort) < 0);
+    }
+    assert.equal(compareMetadata(exact, exact, 'highest-rated'), 0);
+    assert.ok(compareMetadata(titleMetadata({released:'1999-12-01'}), exact, 'oldest') < 0);
+});
+
+test('metadata lookups deduplicate requests and limit concurrent fetches', async () => {
+    const flights = [];
+    const lookup = createTitleLookup((url, options) => new Promise(resolve => {
+        assert.equal(options.credentials, 'omit');
+        assert.equal(options.referrerPolicy, 'no-referrer');
+        flights.push({url, resolve});
+    }));
+    const requests = ['a', 'b', 'c', 'd', 'e'].map(url => lookup.load(url));
+    assert.equal(lookup.load('a'), requests[0]);
+    assert.equal(flights.length, 4);
+    flights[0].resolve({ok:true,json:async () => ({data:{attributes:{averageRating:'90',startDate:'2022-01-03'}}})});
+    await requests[0];
+    await new Promise(setImmediate);
+    assert.equal(flights.length, 5);
+    assert.deepEqual(lookup.read('a'), {rating:9,releaseDate:20220103});
+    assert.equal(lookup.needsLoad('a'), false);
+    for (const flight of flights.slice(1)) flight.resolve({ok:false});
+    await Promise.all(requests);
+    assert.equal(lookup.read('e'), null);
+});
 
 for (const memoized of [false, true]) test(`adapts ${memoized ? 'memoized' : 'plain'} hosted cards and keeps other scopes native`, () => {
     const native = {createElement(type, props, ...children) { return {type, props, children}; }, useEffect() {},

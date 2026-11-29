@@ -20,7 +20,129 @@
     const reservedListIds = new Set(['all', 'most-watched', 'watched', 'not-watched']);
     // Keep the dash ASCII-escaped in the script embedded by the Windows compiler.
     const sortLabels = new Map([['name', 'A\u2013Z'], ['namereverse', 'Z\u2013A'], ['lastwatched', 'Last Watched'],
+        ['highest-rated', 'Highest Rated'], ['newest', 'Newest'], ['oldest', 'Oldest'],
         ['watched', 'Watched'], ['notwatched', 'Not Watched']]);
+    const metadataSorts = new Set(['highest-rated', 'newest', 'oldest']);
+
+    function ratingValue(value, maximum = 10) {
+        if (typeof value !== 'number' && (typeof value !== 'string' || !/^\d+(?:\.\d+)?$/.test(value.trim()))) return null;
+        const rating = Number(value);
+        return Number.isFinite(rating) && rating >= 0 && rating <= maximum ? rating / (maximum / 10) : null;
+    }
+
+    function releaseDateValue(value) {
+        if (typeof value !== 'string') return null;
+        const match = /^\d{4}-\d{2}-\d{2}(?:$|T)/.exec(value);
+        if (!match) return null;
+        const date = match[0].slice(0, 10);
+        const time = Date.parse(date);
+        return Number.isFinite(time) && new Date(time).toISOString().startsWith(date) ? Number(date.replaceAll('-', '')) : null;
+    }
+
+    function titleMetadata(item) {
+        const dates = [item?.releaseDate, item?.released, item?.releaseInfo].map(releaseDateValue).filter(date => date !== null);
+        // Cinemeta's general "released" can refer to a later regional premiere.
+        const yearPattern = /^(\d{4})(?:\s*[-~\u2013\u2014]|$)/;
+        const year = (yearPattern.exec(item?.releaseInfo) ?? yearPattern.exec(item?.year))?.[1];
+        const releaseDate = year ? dates.find(date => Math.floor(date / 10000) === Number(year)) ?? Number(year) * 10000
+            : dates[0] ?? null;
+        return {rating: ratingValue(item?.imdbRating), releaseDate};
+    }
+
+    function titleMetadataUrl({_id, type}) {
+        const kitsu = /^kitsu:(\d+)$/.exec(_id);
+        if (kitsu) return 'https://kitsu.app/api/edge/anime/' + kitsu[1] + '?fields%5Banime%5D=averageRating,startDate';
+        if (/^tt\d+$/.test(_id) && ['movie', 'series', 'anime'].includes(type))
+            return 'https://v3-cinemeta.strem.io/meta/' + (type === 'movie' ? type : 'series') + '/' + _id + '.json';
+        return null;
+    }
+
+    function compareMetadata(a, b, sort) {
+        const rating = sort === 'highest-rated';
+        const left = rating ? a?.rating : a?.releaseDate;
+        const right = rating ? b?.rating : b?.releaseDate;
+        if (left == null || right == null) return Number(left == null) - Number(right == null);
+        if (left === right) return 0;
+        if (rating) return right - left;
+        const direction = sort === 'oldest' ? 1 : -1;
+        const leftYear = Math.floor(left / 10000), rightYear = Math.floor(right / 10000);
+        // A known year remains useful. Place year-only titles after exact dates within that year.
+        return direction * (leftYear - rightYear) ||
+            Number(left % 10000 === 0) - Number(right % 10000 === 0) || direction * (left - right);
+    }
+
+    function createTitleLookup(fetcher) {
+        const entries = new Map();
+        const waiting = [];
+        let active = 0;
+        const start = () => {
+            if (active >= 4 || !waiting.length) return;
+            active++;
+            waiting.shift()().finally(() => {active--; start();});
+        };
+        return {
+            read(url) {
+                return entries.get(url)?.value;
+            },
+            needsLoad(url) {
+                const expires = entries.get(url)?.expires;
+                return expires === undefined || expires === Infinity || expires <= Date.now();
+            },
+            load(url) {
+                const cached = entries.get(url);
+                if (cached?.expires > Date.now()) return cached.request;
+                const entry = {value: null, expires: Infinity};
+                entry.request = new Promise(resolve => {
+                    waiting.push(async () => {
+                        try {
+                            const response = await fetcher(url, {credentials: 'omit', referrerPolicy: 'no-referrer',
+                                signal: AbortSignal.timeout(6000)});
+                            if (!response.ok) throw new Error('Title metadata unavailable');
+                            const data = await response.json();
+                            const kitsu = data?.data?.attributes;
+                            entry.value = kitsu ? {rating: ratingValue(kitsu.averageRating, 100),
+                                releaseDate: releaseDateValue(kitsu.startDate)} : titleMetadata(data?.meta);
+                            entry.expires = Date.now() + indexLifetime;
+                        } catch {
+                            entry.expires = Date.now() + 120000;
+                        } finally {
+                            resolve();
+                        }
+                    });
+                });
+                entries.set(url, entry);
+                start();
+                return entry.request;
+            }
+        };
+    }
+
+    let titleLookup;
+    function useTitleMetadata(React, requestKey) {
+        const [, refresh] = React.useState(0);
+        const [pendingKey, setPendingKey] = React.useState(null);
+        React.useEffect(() => {
+            if (requestKey === '[]') return;
+            titleLookup ??= createTitleLookup(window.fetch.bind(window));
+            const urls = JSON.parse(requestKey).filter(url => titleLookup.needsLoad(url));
+            if (!urls.length) {setPendingKey(null); return;}
+            setPendingKey(requestKey);
+            let current = true, frame = 0;
+            async function load() {
+                while (current && urls.length) {
+                    await titleLookup.load(urls.pop());
+                    if (current && !frame) frame = requestAnimationFrame(() => {frame = 0; refresh(count => count + 1);});
+                }
+            }
+            const workers = Array.from({length: Math.min(4, urls.length)}, load);
+            void Promise.all(workers).then(() => {if (current) setPendingKey(null);});
+            return () => {
+                current = false;
+                if (frame) cancelAnimationFrame(frame);
+            };
+        }, [requestKey]);
+        return {lookup: titleLookup, loading: pendingKey === requestKey};
+    }
 
     function decodeLists(raw) {
         if (raw === null) return newDefaults();
@@ -302,8 +424,10 @@
 
     function libraryView(hash) {
         const path = hash.split('?')[0];
-        let list = routeParams(hash).get('forkList');
-        let sort = sortValue(hash);
+        const params = routeParams(hash);
+        let list = params.get('forkList');
+        const forkSort = params.get('forkSort');
+        let sort = metadataSorts.has(forkSort) ? forkSort : sortValue(hash);
         // Keep links and browser history from earlier versions usable.
         if (list === 'watched' || list === 'not-watched') {
             sort = list === 'watched' ? 'watched' : 'notwatched';
@@ -315,7 +439,8 @@
 
     function libraryRoute(path, list, sort) {
         const query = new URLSearchParams();
-        if (sort) query.set('sort', sort);
+        // Use a fork parameter so hosted core only sees its own supported sort values.
+        if (sort) query.set(metadataSorts.has(sort) ? 'forkSort' : 'sort', sort);
         if (list) query.set('forkList', list);
         return path + (query.size ? '?' + query : '');
     }
@@ -522,7 +647,8 @@
         const cards = Array.isArray(content?.props.children) ?
             content.props.children.filter(card => card?.type === LibItem && typeof card.props._id === 'string') : [];
         const liveCards = new Map(cards.map(card => [card.props._id, card]));
-        const localMode = Boolean(active || mostWatched || watchFilter !== null);
+        const metadataSort = metadataSorts.has(sort);
+        const localMode = Boolean(active || mostWatched || watchFilter !== null || metadataSort);
         const canEdit = data?.editable === true;
         const selectionKey = path + '|' + activeId + '|' + watchFilter;
         React.useEffect(() => {
@@ -591,7 +717,7 @@
             const current = libraryView(location.hash);
             const list = routeParams(value).get('forkList');
             const sort = list === 'most-watched' && current.list !== list &&
-                current.sort !== 'watched' && current.sort !== 'notwatched' ? null : current.sort;
+                current.sort !== 'watched' && current.sort !== 'notwatched' && !metadataSorts.has(current.sort) ? null : current.sort;
             location.hash = libraryRoute(current.path, list, sort);
         }, []);
         const customValue = customOptions.find(option => option.value === listLink(activeId))?.value;
@@ -620,21 +746,44 @@
                 h('button', {type: 'button', disabled: !canEdit,
                     onClick: () => setDialog({mode: 'backup'})}, 'Back up lists')));
 
-        let view = content;
+        const items = data?.byId ?? new Map();
+        let matches = [];
         if (localMode) {
-            const items = data?.byId ?? new Map();
             const ids = active ? active.items : [...new Set([...items.keys(), ...liveCards.keys()])];
-            const matches = ids.map(id => {
+            matches = ids.map(id => {
                 const original = liveCards.get(id);
                 const saved = items.get(id);
                 return original || (saved ? h(LibItem, {...itemProps(saved), notifications, removable: true, detailsVideosFirst: true}) : null);
             }).filter(card => card && (!typeFilter || card.props.type === typeFilter) &&
                 (!mostWatched || Boolean(card.props.watched)) &&
                 (watchFilter === null || Boolean(card.props.watched) === watchFilter));
+        }
+        const metadata = new Map(), requests = new Set();
+        if (metadataSort) {
+            for (const {props} of matches) {
+                const saved = titleMetadata(items.get(props._id)), live = titleMetadata(props);
+                const rating = live.rating ?? saved.rating;
+                const releaseDate = live.releaseDate ?? saved.releaseDate;
+                const exactDate = releaseDate !== null && releaseDate % 10000 !== 0;
+                const url = rating === null || !exactDate ? titleMetadataUrl(props) : null;
+                if (url) requests.add(url);
+                metadata.set(props._id, {rating, releaseDate, exactDate, url});
+            }
+        }
+        const {lookup, loading} = useTitleMetadata(React, JSON.stringify([...requests].sort()));
+        let view = content;
+        if (localMode) {
             const date = card => Date.parse(items.get(card.props._id)?.state?.lastWatched) || 0;
             const times = card => Number(items.get(card.props._id)?.state?.timesWatched) || 0;
             const name = (a, b) => a.props.name.localeCompare(b.props.name);
-            if (sort === 'namereverse') matches.sort((a, b) => name(b, a));
+            if (metadataSort) {
+                for (const [id, {rating, releaseDate, exactDate, url}] of metadata) {
+                    const fetched = lookup?.read(url);
+                    metadata.set(id, {rating: rating ?? fetched?.rating,
+                        releaseDate: exactDate ? releaseDate : fetched?.releaseDate ?? releaseDate});
+                }
+                matches.sort((a, b) => compareMetadata(metadata.get(a.props._id), metadata.get(b.props._id), sort) || name(a, b));
+            } else if (sort === 'namereverse') matches.sort((a, b) => name(b, a));
             else if (sort === 'name') matches.sort(name);
             else if (mostWatched && sort !== 'lastwatched') matches.sort((a, b) => times(b) - times(a) || name(a, b));
             else matches.sort((a, b) => date(b) - date(a) || name(a, b));
@@ -643,7 +792,9 @@
                     data?.available || liveCards.size ? 'No matching titles.' : 'Waiting for the saved Library…');
         } else if (cards.length) view = React.cloneElement(content, null, cards.map(decorate));
 
-        return h(Nav, navProps, React.cloneElement(body, null, header, view,
+        return h(Nav, navProps, React.cloneElement(body, null, header,
+            loading && h('p', {className: 'fork-list-notice', role: 'status'}, 'Looking up ratings and release dates...'),
+            view,
             (data?.error || notice) && h('p', {className: 'fork-list-notice', role: 'alert'}, data?.error || notice),
             data?.legacyUnreadable && h('p', {className: 'fork-list-notice', role: 'status'},
                 'Older Library lists could not be imported. Your current lists are available.'),
@@ -726,7 +877,8 @@
     }
 
     if (typeof module !== 'undefined' && module.exports) {
-        module.exports = {decodeLists, libraryRecords, itemProps, imdbIds, classifyLists, moveTitles, streamRecords, cachedPlayerLink, previewListImport};
+        module.exports = {decodeLists, libraryRecords, itemProps, imdbIds, classifyLists, moveTitles, streamRecords,
+            cachedPlayerLink, previewListImport, titleMetadata, compareMetadata, createTitleLookup};
         return;
     }
     if (window.top !== window.self || !window.chrome?.webview || window.__stremioForkLists ||
@@ -758,7 +910,8 @@
         hasListRoute() {
             const params = routeParams();
             return /^#\/library(?:\/[^/?]*)?\?/.test(location.hash) &&
-                (params.has('forkList') || ['watched', 'notwatched', 'unwatched', 'timeswatched'].includes(sortValue(location.hash)));
+                (params.has('forkList') || metadataSorts.has(params.get('forkSort')) ||
+                    ['watched', 'notwatched', 'unwatched', 'timeswatched'].includes(sortValue(location.hash)));
         },
         library(React, Nav, LibItem, notifications, styles, profile, navProps, body) {
             const uid = accountId(profile);

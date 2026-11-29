@@ -1671,7 +1671,7 @@ dependencies = [
 
 [[package]]
 name = "stremio-shell-ng"
-version = "5.2.1"
+version = "5.2.2"
 dependencies = [
  "anyhow",
  "base64",

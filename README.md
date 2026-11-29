@@ -4,9 +4,9 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
-## What's new in 5.2.1
+## What's new in 5.2.2
 
-Set subtitles to **25%**, **33%**, **50%**, or **67%** in **Settings → Player** or the subtitle menu during playback. The `-` and `=` shortcuts also step through the smaller sizes. Subtitles using original ASS styling can keep the size authored in the subtitle file.
+The smaller subtitle sizes are **25%** and **50%**, available in **Settings → Player** and the subtitle menu during playback. The `-` and `=` shortcuts also step through them. Version 5.2.2 removes the 33% and 67% options. Subtitles using original ASS styling can keep the size authored in the subtitle file.
 
 ## What's new in 5.2.0
 

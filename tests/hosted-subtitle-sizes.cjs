@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 
-const sizes = [25, 33, 50, 67, 75, 100, 125, 150, 175, 200, 250];
+const sizes = [25, 50, 75, 100, 125, 150, 175, 200, 250];
 const fixture = String.raw`
     (window.webpackChunkstremio ||= []).push([['subtitle-fixture'], {}, require => {
         window.subtitleFixture = {
@@ -49,10 +49,10 @@ async function checkSubtitleSizes(page) {
     await select.click();
     const option = page.locator('[class*="option-"][class*="button-container-"]');
     assert.deepEqual(await option.allTextContents(), sizes.map(size => size + '%'));
-    await option.filter({hasText:/^33%$/}).click();
-    await defaultSize.getByText('33%', {exact:true}).waitFor();
+    await option.filter({hasText:/^50%$/}).click();
+    await defaultSize.getByText('50%', {exact:true}).waitFor();
     await page.reload();
-    await defaultSize.getByText('33%', {exact:true}).waitFor();
+    await defaultSize.getByText('50%', {exact:true}).waitFor();
     await select.click();
     await option.filter({hasText:/^100%$/}).click();
     await defaultSize.getByText('100%', {exact:true}).waitFor();
@@ -133,20 +133,26 @@ async function checkSubtitleSizes(page) {
         const text = await page.locator('#subtitle-test-menu').innerText();
         throw new Error('Could not mount the subtitle control. ' + [...fixtureErrors, text].join('\n'), {cause:error});
     }
-    for (const value of [67, 50, 33, 25]) {
+    for (const value of [50, 25]) {
         await decrement.click();
         await verify(value);
     }
-    for (const value of [33, 50, 67, 75, 100]) {
+    for (const value of [50, 75, 100]) {
         await increment.click();
         await verify(value);
     }
-    for (const value of [75, 67, 50, 33, 25]) {
+    for (const value of [75, 50, 25]) {
         await page.evaluate(() => window.subtitleFixture.shortcut(0));
         await verify(value);
     }
     await page.evaluate(() => window.subtitleFixture.shortcut(1));
-    await verify(33);
+    await verify(50);
+    for (const [previous, button, next] of [[33, increment, 50], [67, decrement, 50]]) {
+        await page.evaluate(size => window.subtitleFixture.configure(false, false, size), previous);
+        await verify(previous);
+        await button.click();
+        await verify(next);
+    }
     await page.evaluate(() => window.subtitleFixture.configure(false, false, 200));
     await verify(200);
     await increment.click();
@@ -156,11 +162,12 @@ async function checkSubtitleSizes(page) {
     await page.evaluate(() => window.subtitleFixture.configure(true, false));
     await verify(75);
     await decrement.click();
-    await verify(67);
+    await verify(50);
     await page.evaluate(() => window.subtitleFixture.configure(false, true));
     await stepper.getByText('--', {exact:true}).waitFor();
     const rendered = await page.evaluate(() => window.subtitleFixture.values);
-    assert.ok(sizes.slice(0,4).every(size => rendered.some(result => result.size === size)), 'All four new sizes reach the renderers');
+    assert.ok([25, 50].every(size => rendered.some(result => result.size === size)), 'Both smaller sizes reach the renderers');
+    assert.ok(rendered.every(result => result.size !== 33 && result.size !== 67), 'Controls never select a retired size');
     for (const {size, readback, css, native} of rendered) {
         assert.equal(readback, size, 'The browser reports the selected size');
         assert.equal(css, size / 25 + 'vmin', 'The browser preserves intermediate sizes');

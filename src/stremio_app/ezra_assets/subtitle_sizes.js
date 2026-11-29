@@ -2,7 +2,7 @@
     'use strict';
     if (window !== window.top || location.origin !== 'https://web.stremio.com' || !window.chrome?.webview) return;
 
-    const smallerSizes = [25, 33, 50, 67];
+    const smallerSizes = [25, 50];
     const readCueSize = /25\*parseInt\((\w+\.sheet\.cssRules\[0\]\.style\.fontSize),10\)/g;
     const writeCueSize = /Math\.floor\((Math\.max\(0,parseInt\(\w+,10\)\)\/25)\)\+"vmin"/g;
 

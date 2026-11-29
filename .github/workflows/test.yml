@@ -45,7 +45,7 @@ jobs:
       env:
         NODE_PATH: ${{ github.workspace }}/.ci-tools/node_modules
       run: node tests/hosted-artwork.cjs
-    - name: Test Settings updater and Playback Tools
+    - name: Test Settings, Playback Tools, and subtitle sizes
       env:
         NODE_PATH: ${{ github.workspace }}/.ci-tools/node_modules
       run: node tests/hosted-expanded-tools.cjs

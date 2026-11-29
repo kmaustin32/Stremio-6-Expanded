@@ -4,12 +4,14 @@ const fs = require('node:fs');
 const path = require('node:path');
 const {deflateSync} = require('node:zlib');
 const assert = require('node:assert/strict');
+const {fixture: subtitleFixture, checkSubtitleSizes} = require('./hosted-subtitle-sizes.cjs');
 const assets = path.join(__dirname, '../src/stremio_app/ezra_assets');
 const script = (() => {
     const executable = process.argv[2];
-    if (!executable) return fs.readFileSync(path.join(assets, 'expanded_tools.js'), 'utf8');
+    if (!executable) return ['subtitle_sizes.js', 'expanded_tools.js']
+        .map(name => fs.readFileSync(path.join(assets, name), 'utf8')).join('\n');
     const names = ['next_episode.js', 'fork-lists.js', 'library_adapter.js', 'episode_artwork.js',
-        'artwork.js', 'playback_shortcuts.js', 'expanded_tools.js'];
+        'artwork.js', 'playback_shortcuts.js', 'subtitle_sizes.js', 'expanded_tools.js'];
     const expected = Buffer.from(names.map(name => fs.readFileSync(path.join(assets, name), 'utf8')).join('\n'));
     const binary = fs.readFileSync(executable);
     const offset = binary.indexOf(expected);
@@ -110,7 +112,7 @@ async function waitInView(locator, message) {
                 if (window.fixtureDenyClipboard) throw new Error('Clipboard denied by fixture');
                 window.copiedReport=value;
             }}});
-        ` + '\n' + script});
+        ` + '\n' + script + '\n' + subtitleFixture});
 
         // Reproduce clicking Settings from Home. A direct URL fires a different navigation event.
         await page.goto(origin + '/');
@@ -148,6 +150,7 @@ async function waitInView(locator, message) {
         assert.ok(!(await page.evaluate(() => window.updateCalls)).some(call => call.action === 'open'));
         await updates.getByRole('button',{name:'Close app and open installer'}).click();
         await page.waitForFunction(() => window.updateCalls.some(call => call.action === 'open'));
+        await checkSubtitleSizes(page);
 
         const stream = deflateSync(JSON.stringify({url:'https://expanded-fixture.test/not-a-real-stream.mp4'}))
             .toString('base64');

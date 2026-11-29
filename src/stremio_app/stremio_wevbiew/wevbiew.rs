@@ -333,6 +333,7 @@ impl PartialUi for WebView {
                             include_str!("../ezra_assets/episode_artwork.js"), "\n",
                             include_str!("../ezra_assets/artwork.js"), "\n",
                             include_str!("../ezra_assets/playback_shortcuts.js"), "\n",
+                            include_str!("../ezra_assets/subtitle_sizes.js"), "\n",
                             include_str!("../ezra_assets/expanded_tools.js"),
                         ), move |_| {
                             let webview = controller.get_webview()?;

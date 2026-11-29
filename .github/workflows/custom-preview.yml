@@ -59,7 +59,7 @@ jobs:
         env:
           NODE_PATH: ${{ github.workspace }}/.ci-tools/node_modules
         run: node tests/hosted-artwork.cjs
-      - name: Test Settings updater and Playback Tools
+      - name: Test Settings, Playback Tools, and subtitle sizes
         env:
           NODE_PATH: ${{ github.workspace }}/.ci-tools/node_modules
         run: node tests/hosted-expanded-tools.cjs
@@ -91,9 +91,8 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - **Library:** Highest Rated, Newest, and Oldest appear after Last Watched and work within the selected list and media type. Titles with missing metadata stay at the end.
-          - **Playback Tools:** Use Alt+X to open or close the themed popup during playback. Enhancement adjusts FidelityFX CAS sharpening from 0% to 150% with GPU Next, even with upscaling off. Dragging the slider keeps playback at the chosen speed.
-          - **Updates:** Check the Stable or Beta channel from Settings → Help and about. The app verifies downloads before opening the installer or ZIP folder.
+          - **Subtitle size:** 25%, 33%, 50%, and 67% are available in Settings, the in-player subtitle controls, and the subtitle-size shortcuts.
+          - Text subtitles render each size distinctly in both playback paths. Original ASS styling still takes precedence when active.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

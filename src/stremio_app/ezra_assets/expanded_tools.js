@@ -77,12 +77,16 @@
         if (ready === false && (!playerLoad || loadId > playerLoad.id))
             playerLoad = {id:loadId, path, preset:activePlayer() ? presetForPlayer(path) : null};
         const load = playerLoad;
-        if (ready !== true || !activePlayer() || load?.id !== loadId || load.path !== path || load.sent) return;
-        load.sent = true;
+        if (ready !== true || !activePlayer() || load?.id !== loadId || load.path !== path || load.ready) return;
+        load.ready = true;
         const preset = await load.preset;
-        if (!preset || playerLoad !== load || location.hash.split('?')[0] !== path) return;
+        if (!preset || load.manualPreset || playerLoad !== load || location.hash.split('?')[0] !== path) return;
+        send(playerCommand, presetAction('media-preset', loadId, preset));
+    }
+
+    function presetAction(command, loadId, preset) {
         const {shader, sharpening, blur} = preset;
-        send(playerCommand, 'media-preset-' + [loadId, shader, sharpening, Number(blur)].join('-'));
+        return [command, loadId, shader, sharpening, Number(blur)].join('-');
     }
 
     function updateRequest(action, details) {
@@ -311,6 +315,17 @@
         const presetLabel = element('label', 'Playback preset');
         presetLabel.htmlFor = scope.id;
         const presetSummary = element('span');
+        let videoReady = false;
+        const canApplyPreset = preset => preset && videoReady && playerLoad?.ready &&
+            playerLoad.path === popup.playerPath && location.hash.split('?')[0] === popup.playerPath;
+        function applySelectedPreset() {
+            const preset = readPreset(scope.value);
+            if (!canApplyPreset(preset)) return;
+            applySharpening();
+            playerLoad.manualPreset = true;
+            operate(presetAction('apply-preset', playerLoad.id, preset));
+        }
+        const applySaved = button('Apply preset', applySelectedPreset);
         const saveDefault = button('Save current preset', () => {
             applySharpening();
             const preset = {shader:Number(shader.value), sharpening:sharpening.valueAsNumber,
@@ -322,6 +337,7 @@
             feedback = '';
             showSavedPreset();
             renderMessage();
+            applySelectedPreset();
         });
         function savePreset(preset) {
             try {
@@ -340,9 +356,12 @@
                 ? presetNames[preset.shader] + ' / ' + preset.sharpening + '% / Blur ' + (preset.blur ? 'On' : 'Off')
                 : 'No preset saved';
             clearDefault.disabled = !preset;
+            applySaved.disabled = !canApplyPreset(preset);
         }
         showSavedPreset();
         const show = status => {
+            videoReady = status.ready;
+            applySaved.disabled = !canApplyPreset(readPreset(scope.value));
             blur.disabled = shader.disabled = copy.disabled = !status.ready;
             crop.disabled = !status.ready || status.crop === 'detecting';
             sharpening.disabled = !status.ready || !status.sharpeningAvailable;
@@ -385,7 +404,7 @@
         fields.className = 'expanded-playback-fields';
         const presetActions = element('div');
         presetActions.className = 'expanded-preset-actions';
-        presetActions.append(saveDefault, clearDefault);
+        presetActions.append(applySaved, saveDefault, clearDefault);
         const presetControls = element('div');
         presetControls.className = 'expanded-preset-controls';
         presetControls.append(scope, presetSummary, presetActions);

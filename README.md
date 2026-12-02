@@ -7,7 +7,7 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 ## What's new in 5.2.4
 
 - A single click on the video pauses or resumes. **J** and **L** seek ten seconds, and **K** also pauses or resumes.
-- In **Playback Tools → Playback preset**, choose **This title**, **Anime default**, **Live Action default**, or **Global default** and use **Save current preset** to store your current upscaler, Enhancement level, and ambient blur. A title preset takes priority, then the Library category default, then the global default. Existing global presets carry forward. Black-bar crops are set per video.
+- In **Playback Tools → Playback preset**, select a saved preset to apply its upscaler, Enhancement level, and ambient blur to the active video. Use **Apply preset** to reapply the selected preset after making live changes, or **Save current preset** to save the current settings. When playback starts, **This title** takes priority, followed by the Library category default and **Global default**. Black-bar crops are set per video.
 - Library rating and release-date sorts reuse recent metadata across launches. The hosted artwork tests now cover Stremio's updated episode views.
 
 ## What's new in 5.2.2

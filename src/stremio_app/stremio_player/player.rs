@@ -890,9 +890,15 @@ fn create_message_thread(
                     )));
                     continue;
                 }
-                let media_preset =
-                    action.strip_prefix(crate::stremio_app::ezra_playback::MEDIA_PRESET);
-                let selection = if let Some(preset) = media_preset {
+                let media_preset = action
+                    .strip_prefix(crate::stremio_app::ezra_playback::MEDIA_PRESET)
+                    .map(|preset| (preset, false))
+                    .or_else(|| {
+                        action
+                            .strip_prefix(crate::stremio_app::ezra_playback::APPLY_PRESET)
+                            .map(|preset| (preset, true))
+                    });
+                let selection = if let Some((preset, manual)) = media_preset {
                     let Some((load_id, selection)) = preset.split_once('-') else {
                         continue;
                     };
@@ -906,7 +912,7 @@ fn create_message_thread(
                     {
                         continue;
                     }
-                    Some(selection)
+                    Some((selection, manual))
                 } else {
                     None
                 };
@@ -915,7 +921,9 @@ fn create_message_thread(
                     .map_err(|error| error.to_string())
                     .and_then(|playback| {
                         match selection {
-                            Some(selection) => playback.apply_media_preset(&mpv, selection),
+                            Some((selection, manual)) => {
+                                playback.apply_media_preset(&mpv, selection, manual)
+                            }
                             None => playback.handle(&mpv, action),
                         }
                         .map_err(|error| error.to_string())

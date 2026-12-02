@@ -107,12 +107,12 @@ async function waitInView(locator, message) {
                     if (/^shader-[1-7]$/.test(arg)) shader = Number(arg.at(-1));
                     if (arg === 'upscaling-off') shader = 0;
                     if (/^sharpen-\d+$/.test(arg)) sharpening = Number(arg.slice(8));
-                    const preset = /^media-preset-(\d+)-(\d+)-(\d+)-([01])$/.exec(arg);
-                    if (preset && Number(preset[1]) === currentLoad && !presetBaseline) {
-                        presetBaseline = {blur,shader,sharpening};
-                        shader = Number(preset[2]);
-                        sharpening = Number(preset[3]);
-                        blur = preset[4] === '1';
+                    const preset = /^(media|apply)-preset-(\d+)-(\d+)-(\d+)-([01])$/.exec(arg);
+                    if (preset && Number(preset[2]) === currentLoad && (preset[1] === 'apply' || !presetBaseline)) {
+                        presetBaseline ??= {blur,shader,sharpening};
+                        shader = Number(preset[3]);
+                        sharpening = Number(preset[4]);
+                        blur = preset[5] === '1';
                     }
                     if (arg === 'status') queueMicrotask(() => send('expanded-playback-status',{
                         ready:true,blur,shader,crop,sharpening,sharpeningAvailable:!window.fixtureDisableSharpening,cropMessage:crop === 'locked' ?
@@ -465,6 +465,24 @@ async function waitInView(locator, message) {
             assert.equal(await sharpening.inputValue(), String(expected[1]));
         };
         await applyMedia(1, [7,150,1]);
+        const waitLivePreset = async (mode, level, enabled) => {
+            await page.waitForFunction(({mode, level}) =>
+                document.querySelector('#expanded-playback-upscaling')?.value === String(mode) &&
+                document.querySelector('#expanded-playback-sharpening')?.value === String(level), {mode, level});
+            await tools.getByRole('button',{name:'Ambient Blur: ' + (enabled ? 'On' : 'Off')}).waitFor();
+        };
+        await scope.selectOption(liveKey);
+        await waitLivePreset(0, 30, false);
+        await scope.selectOption(animeKey);
+        await waitLivePreset(1, 75, true);
+        await sharpening.fill('45');
+        await page.waitForFunction(() => window.playerCalls.includes('sharpen-45'));
+        await tools.getByRole('button',{name:'Apply preset',exact:true}).click();
+        await waitLivePreset(1, 75, true);
+        await scope.selectOption(titleKey);
+        await waitLivePreset(7, 150, true);
+        assert.deepEqual((await page.evaluate(() => window.playerCalls)).filter(action => action.startsWith('apply-preset-')),
+            ['apply-preset-1-0-30-0','apply-preset-1-1-75-1','apply-preset-1-1-75-1','apply-preset-1-7-150-1']);
         await page.evaluate(() => window.fixtureVideoReady(true, 1));
         assert.equal((await page.evaluate(() => window.playerCalls)).filter(action => action.startsWith('media-preset-')).length, 1);
         await navigatePlayer(playerPath('kitsu:2','kitsu:2:2','https://expanded-fixture.test/another-source.json'));
@@ -491,6 +509,28 @@ async function waitInView(locator, message) {
         await tools.getByRole('button',{name:'Ambient Blur: Off'}).waitFor();
         await page.waitForFunction(() => document.querySelector('#expanded-playback-sharpening')?.value === '0');
         assert.equal((await page.evaluate(() => window.playerCalls)).filter(action => action.startsWith('media-preset-')).length, 5);
+        assert.equal(await tools.getByRole('button',{name:'Apply preset',exact:true}).isDisabled(), true);
+        await navigatePlayer(playerPath('kitsu:3','kitsu:3:1'));
+        await page.evaluate(() => {
+            const lists = window.__stremioForkLists;
+            const previous = lists.playbackCategory;
+            lists.playbackCategory = () => new Promise(resolve => {
+                window.finishCategoryLookup = () => {lists.playbackCategory = previous; resolve('anime');};
+            });
+            window.fixtureVideoReady(false, 7);
+            window.fixtureVideoReady(true, 7);
+        });
+        await page.keyboard.press('Alt+x');
+        await tools.waitFor();
+        await tools.getByRole('button',{name:'Ambient Blur: Off'}).waitFor();
+        await scope.selectOption(liveKey);
+        await waitLivePreset(0, 30, false);
+        await page.evaluate(async () => {
+            window.finishCategoryLookup();
+            await new Promise(requestAnimationFrame);
+        });
+        assert.ok(!(await page.evaluate(() => window.playerCalls)).some(action => action.startsWith('media-preset-7-')),
+            'A delayed category lookup cannot override the selected preset');
         assert.deepEqual(errors, []);
         console.log('PASS: updater, playback tools, native click, title and category presets, themes and report copy.');
     } finally {

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 pub const COMMAND: &str = "ezra-playback";
 pub const MEDIA_PRESET: &str = "media-preset-";
+pub const APPLY_PRESET: &str = "apply-preset-";
 
 const PRESETS: &str = include_str!("ezra_assets/presets.json");
 const DETECTOR: &str = "fork_bar_detection.lua";
@@ -51,6 +52,23 @@ struct PresetBaseline {
     shaders: String,
     shader_options: String,
     border_background: String,
+}
+
+impl PresetBaseline {
+    fn capture(mpv: &Mpv) -> Result<Self> {
+        Ok(Self {
+            shaders: mpv.get_property("glsl-shaders")?,
+            shader_options: mpv.get_property("glsl-shader-opts")?,
+            border_background: mpv.get_property("border-background")?,
+        })
+    }
+
+    fn restore(&self, mpv: &Mpv) -> Result<()> {
+        mpv.set_property("glsl-shader-opts", self.shader_options.as_str())?;
+        mpv.set_property("glsl-shaders", self.shaders.as_str())?;
+        mpv.set_property("border-background", self.border_background.as_str())?;
+        Ok(())
+    }
 }
 
 fn write_asset(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -264,9 +282,9 @@ impl Playback {
             "sharpening": sharpening, "report": report})
     }
 
-    pub fn apply_media_preset(&mut self, mpv: &Mpv, selection: &str) -> Result<()> {
+    pub fn apply_media_preset(&mut self, mpv: &Mpv, selection: &str, manual: bool) -> Result<()> {
         // Repeated readiness for the same media must leave live edits alone.
-        if self.preset_baseline.is_some()
+        if (!manual && self.preset_baseline.is_some())
             || mpv.get_property::<i64>("video-params/w").unwrap_or(0) <= 0
         {
             return Ok(());
@@ -300,11 +318,7 @@ impl Playback {
         let gpu_next = mpv
             .get_property::<String>("current-vo")
             .is_ok_and(|vo| vo == "gpu-next");
-        self.preset_baseline = Some(PresetBaseline {
-            shaders: mpv.get_property("glsl-shaders")?,
-            shader_options: mpv.get_property("glsl-shader-opts")?,
-            border_background: mpv.get_property("border-background")?,
-        });
+        let before = PresetBaseline::capture(mpv)?;
         let result = (|| {
             self.set_upscaling(mpv, files)?;
             self.set_sharpening(mpv, if gpu_next { amount } else { 0 })?;
@@ -312,18 +326,22 @@ impl Playback {
             Ok(())
         })();
         if result.is_err() {
-            let _ = self.restore_preset_baseline(mpv);
+            if let Err(error) = before.restore(mpv) {
+                self.preset_baseline.get_or_insert(before);
+                eprintln!("Could not undo the failed preset change: {error:#}");
+            }
+            return result;
         }
-        result
+        // Remember the original settings even when replacing a preset mid-video.
+        self.preset_baseline.get_or_insert(before);
+        Ok(())
     }
 
     pub fn restore_preset_baseline(&mut self, mpv: &Mpv) -> Result<()> {
         let Some(baseline) = &self.preset_baseline else {
             return Ok(());
         };
-        mpv.set_property("glsl-shader-opts", baseline.shader_options.as_str())?;
-        mpv.set_property("glsl-shaders", baseline.shaders.as_str())?;
-        mpv.set_property("border-background", baseline.border_background.as_str())?;
+        baseline.restore(mpv)?;
         self.preset_baseline = None;
         Ok(())
     }
@@ -430,6 +448,8 @@ mod tests {
             "blur"
         );
         assert!(!playback.is_sharpening_active(&Playback::active_shaders(&mpv)));
+        playback.apply_preset(&mpv, "1-80-0").unwrap();
+        assert_eq!(playback.shader(&Playback::active_shaders(&mpv)).0, 1);
         playback.restore_preset_baseline(&mpv).unwrap();
         assert_eq!(Playback::active_shaders(&mpv), original_shaders);
         assert_eq!(

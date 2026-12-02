@@ -8,7 +8,7 @@ const {fixture: subtitleFixture, checkSubtitleSizes} = require('./hosted-subtitl
 const assets = path.join(__dirname, '../src/stremio_app/ezra_assets');
 const script = (() => {
     const executable = process.argv[2];
-    if (!executable) return ['playback_shortcuts.js', 'subtitle_sizes.js', 'expanded_tools.js']
+    if (!executable) return ['fork-lists.js', 'playback_shortcuts.js', 'subtitle_sizes.js', 'expanded_tools.js']
         .map(name => fs.readFileSync(path.join(assets, name), 'utf8')).join('\n');
     const names = ['next_episode.js', 'fork-lists.js', 'library_adapter.js', 'episode_artwork.js',
         'artwork.js', 'playback_shortcuts.js', 'subtitle_sizes.js', 'expanded_tools.js'];
@@ -66,9 +66,17 @@ async function waitInView(locator, message) {
                 window.qt.webChannelTransport.onmessage?.(event);
                 bridge.dispatchEvent(new MessageEvent('message',event));
             };
-            window.fixtureVideoReady = (ready, loadId = 1) => send('mpv-event-video-ready',{ready,loadId});
             let blur = false, shader = 0, crop = 'idle', sharpening = 0;
-            let appliedDefault = false;
+            let presetBaseline, currentLoad = 0;
+            window.fixtureVideoReady = (ready, loadId = 1) => {
+                if (!ready && loadId > currentLoad) {
+                    currentLoad = loadId;
+                    if (presetBaseline) ({blur,shader,sharpening} = presetBaseline);
+                    presetBaseline = null;
+                    crop = 'idle';
+                }
+                send('mpv-event-video-ready',{ready,loadId});
+            };
             bridge.postMessage = raw => {
                 const request = JSON.parse(raw);
                 if (request.id === 0) {
@@ -99,12 +107,12 @@ async function waitInView(locator, message) {
                     if (/^shader-[1-7]$/.test(arg)) shader = Number(arg.at(-1));
                     if (arg === 'upscaling-off') shader = 0;
                     if (/^sharpen-\d+$/.test(arg)) sharpening = Number(arg.slice(8));
-                    const preset = /^startup-preset-(\d+)-(\d+)-([01])$/.exec(arg);
-                    if (preset && !appliedDefault) {
-                        appliedDefault = true;
-                        shader = Number(preset[1]);
-                        sharpening = Number(preset[2]);
-                        blur = preset[3] === '1';
+                    const preset = /^media-preset-(\d+)-(\d+)-(\d+)-([01])$/.exec(arg);
+                    if (preset && Number(preset[1]) === currentLoad && !presetBaseline) {
+                        presetBaseline = {blur,shader,sharpening};
+                        shader = Number(preset[2]);
+                        sharpening = Number(preset[3]);
+                        blur = preset[4] === '1';
                     }
                     if (arg === 'status') queueMicrotask(() => send('expanded-playback-status',{
                         ready:true,blur,shader,crop,sharpening,sharpeningAvailable:!window.fixtureDisableSharpening,cropMessage:crop === 'locked' ?
@@ -370,7 +378,11 @@ async function waitInView(locator, message) {
         await page.goBack();
         await tools.waitFor({state:'detached'});
 
-        const playerUrl = origin + '/#/player/' + encodeURIComponent(stream);
+        const playerPath = (id, video, streamSource = 'https://expanded-fixture.test/stream.json') =>
+            '#/player/' + [stream, streamSource, 'https://expanded-fixture.test/meta.json', 'series', id, video]
+                .map(encodeURIComponent).join('/');
+        const titlePath = playerPath('kitsu:2','kitsu:2:1');
+        const playerUrl = origin + '/' + titlePath;
         await page.goto(playerUrl);
         await page.reload();
         await page.mouse.move(530,450);
@@ -388,54 +400,99 @@ async function waitInView(locator, message) {
             }
         });
         const surfaceEvents = () => page.evaluate(() => window.fixtureSurfaceEvents);
+        await page.evaluate(() => {
+            localStorage.setItem('stremio-expanded-click-to-pause', 'off');
+            localStorage.setItem('stremio-expanded-playback-default-v1', JSON.stringify({shader:0,sharpening:20,blur:false}));
+            localStorage.setItem('stremio-fork-anime-imdb-index-v1', JSON.stringify({fetchedAt:Date.now(),ids:['tt99999999']}));
+        });
         await observeSurface();
         await videoSurface.dispatchEvent('click', {button:0});
-        assert.deepEqual(await surfaceEvents(), [], 'Single click is opt-in');
         await videoSurface.dispatchEvent('dblclick', {button:0});
         await videoSurface.dispatchEvent('mousedown', {button:0});
         await videoSurface.dispatchEvent('mouseup', {button:0});
-        assert.deepEqual(await surfaceEvents(), ['dblclick','mousedown','mouseup'], 'Double-click and hold events still reach the player');
+        assert.deepEqual(await surfaceEvents(), ['click','dblclick','mousedown','mouseup'],
+            'Native click, double-click and hold work even if the retired toggle was off');
         await page.keyboard.press('Alt+x');
-        const clickToggle = tools.getByRole('button',{name:'Click video to pause'});
-        await clickToggle.waitFor();
-        assert.equal(await clickToggle.getAttribute('aria-pressed'), 'false');
-        await clickToggle.click();
-        assert.equal(await clickToggle.getAttribute('aria-pressed'), 'true');
+        await tools.waitFor();
+        assert.equal(await tools.getByRole('button',{name:'Click video to pause'}).count(), 0);
+        const scope = tools.getByLabel('Playback preset');
+        const savePreset = async () => {
+            await tools.getByRole('button',{name:'Save current preset'}).click();
+            await tools.getByText('Preset saved for future playback.').waitFor();
+        };
+        const [titleKey, animeKey, liveKey, globalKey] = await scope.locator('option').evaluateAll(options =>
+            options.map(option => option.value));
+        assert.equal(await scope.inputValue(), titleKey);
         await upscaling.selectOption('7');
         await tools.getByRole('button',{name:'Ambient Blur: Off'}).click();
         await tools.getByRole('button',{name:'Ambient Blur: On'}).waitFor();
         await sharpening.focus();
         await page.keyboard.press('End');
         await page.waitForFunction(() => window.playerCalls.includes('sharpen-150'));
-        await tools.getByRole('button',{name:'Save current preset'}).click();
-        await tools.getByText('Default saved for next launch.').waitFor();
-        assert.deepEqual(await page.evaluate(() => JSON.parse(localStorage.getItem('stremio-expanded-playback-default-v1'))),
+        await savePreset();
+        assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)), titleKey),
             {shader:7,sharpening:150,blur:true});
+        await scope.selectOption(animeKey);
+        await upscaling.selectOption('1');
+        await sharpening.fill('75');
+        await page.waitForFunction(() => window.playerCalls.includes('sharpen-75'));
+        await savePreset();
+        await scope.selectOption(liveKey);
+        await upscaling.selectOption('0');
+        await tools.getByRole('button',{name:'Ambient Blur: On'}).click();
+        await tools.getByRole('button',{name:'Ambient Blur: Off'}).waitFor();
+        await sharpening.fill('30');
+        await page.waitForFunction(() => window.playerCalls.includes('sharpen-30'));
+        await savePreset();
         await tools.getByRole('button',{name:'Done'}).click();
-        await videoSurface.dispatchEvent('click', {button:0});
-        assert.equal((await surfaceEvents()).at(-1), 'click', 'Enabling the preference restores the hosted click action');
         await page.reload();
         await toolsButton.waitFor();
-        await observeSurface();
-        await videoSurface.dispatchEvent('click', {button:0});
-        assert.deepEqual(await surfaceEvents(), ['click'], 'Click preference persists after reopening the page');
-        await page.evaluate(() => window.fixtureVideoReady(false));
-        assert.deepEqual(await page.evaluate(() => window.playerCalls), [], 'The default waits for playback');
-        await page.evaluate(() => window.fixtureVideoReady(true));
-        await page.waitForFunction(() => window.playerCalls.includes('startup-preset-7-150-1'));
-        await page.keyboard.press('Alt+x');
-        await tools.getByRole('button',{name:'Ambient Blur: On'}).waitFor();
-        assert.equal(await upscaling.inputValue(), '7');
-        assert.equal(await sharpening.inputValue(), '150');
-        await tools.getByRole('button',{name:'Clear default preset'}).click();
-        await tools.getByText('Default preset cleared.').waitFor();
-        assert.equal(await page.evaluate(() => localStorage.getItem('stremio-expanded-playback-default-v1')), null);
-        await page.reload();
-        await toolsButton.waitFor();
-        await page.evaluate(() => window.fixtureVideoReady(true));
-        assert.deepEqual(await page.evaluate(() => window.playerCalls), [], 'Clearing the preset stops restoration on the next launch');
+        const navigatePlayer = async hash => {
+            await page.evaluate(hash => {location.hash = hash;}, hash);
+            await page.waitForURL(url => url.hash === hash);
+            await tools.waitFor({state:'detached'});
+            await toolsButton.waitFor();
+        };
+        const applyMedia = async (load, expected) => {
+            const action = 'media-preset-' + load + '-' + expected.join('-');
+            await page.evaluate(load => window.fixtureVideoReady(false, load), load);
+            assert.ok(!(await page.evaluate(() => window.playerCalls)).includes(action), 'Wait until this media is ready');
+            await page.evaluate(load => window.fixtureVideoReady(true, load), load);
+            await page.waitForFunction(action => window.playerCalls.includes(action), action);
+            await page.keyboard.press('Alt+x');
+            await tools.getByRole('button',{name:'Ambient Blur: ' + (expected[2] ? 'On' : 'Off')}).waitFor();
+            assert.equal(await upscaling.inputValue(), String(expected[0]));
+            assert.equal(await sharpening.inputValue(), String(expected[1]));
+        };
+        await applyMedia(1, [7,150,1]);
+        await page.evaluate(() => window.fixtureVideoReady(true, 1));
+        assert.equal((await page.evaluate(() => window.playerCalls)).filter(action => action.startsWith('media-preset-')).length, 1);
+        await navigatePlayer(playerPath('kitsu:2','kitsu:2:2','https://expanded-fixture.test/another-source.json'));
+        await applyMedia(2, [7,150,1]);
+        await tools.getByRole('button',{name:'Clear preset'}).click();
+        await tools.getByText('Saved preset cleared.').waitFor();
+        assert.equal(await page.evaluate(key => localStorage.getItem(key), titleKey), null);
+        await navigatePlayer(playerPath('kitsu:2','kitsu:2:3'));
+        await applyMedia(3, [1,75,1]);
+        await navigatePlayer(playerPath('tt1234567','tt1234567:1:1'));
+        await applyMedia(4, [0,30,0]);
+        const barePath = '#/player/' + encodeURIComponent(stream);
+        await navigatePlayer(barePath);
+        await applyMedia(5, [0,20,0]);
+        assert.equal(await scope.inputValue(), globalKey);
+        assert.equal(await scope.locator('option').count(), 3, 'A bare stream has no title scope');
+        await tools.getByRole('button',{name:'Clear preset'}).click();
+        await tools.getByText('Saved preset cleared.').waitFor();
+        await page.evaluate(() => {
+            window.fixtureVideoReady(false, 6);
+            window.fixtureVideoReady(true, 5);
+            window.fixtureVideoReady(true, 6);
+        });
+        await tools.getByRole('button',{name:'Ambient Blur: Off'}).waitFor();
+        await page.waitForFunction(() => document.querySelector('#expanded-playback-sharpening')?.value === '0');
+        assert.equal((await page.evaluate(() => window.playerCalls)).filter(action => action.startsWith('media-preset-')).length, 5);
         assert.deepEqual(errors, []);
-        console.log('PASS: updater, playback tools, shortcut routing, optional click, saved defaults, themes and report copy.');
+        console.log('PASS: updater, playback tools, native click, title and category presets, themes and report copy.');
     } finally {
         await browser.close();
     }

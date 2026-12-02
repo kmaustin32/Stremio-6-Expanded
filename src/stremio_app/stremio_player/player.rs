@@ -273,6 +273,10 @@ impl VideoReadyState {
         self.ready_sent_id = Some(load_id);
         Some(load_id)
     }
+
+    fn is_ready(&self, load_id: u64) -> bool {
+        self.current_load_id == Some(load_id) && self.ready_sent_id == Some(load_id)
+    }
 }
 
 type SharedVideoReadyState = Arc<Mutex<VideoReadyState>>;
@@ -886,13 +890,35 @@ fn create_message_thread(
                     )));
                     continue;
                 }
+                let media_preset =
+                    action.strip_prefix(crate::stremio_app::ezra_playback::MEDIA_PRESET);
+                let selection = if let Some(preset) = media_preset {
+                    let Some((load_id, selection)) = preset.split_once('-') else {
+                        continue;
+                    };
+                    let Ok(load_id) = load_id.parse() else {
+                        continue;
+                    };
+                    if !video_ready_state
+                        .lock()
+                        .expect("cannot lock video readiness state")
+                        .is_ready(load_id)
+                    {
+                        continue;
+                    }
+                    Some(selection)
+                } else {
+                    None
+                };
                 if let Err(error) = ezra_playback
                     .as_mut()
                     .map_err(|error| error.to_string())
                     .and_then(|playback| {
-                        playback
-                            .handle(&mpv, action)
-                            .map_err(|error| error.to_string())
+                        match selection {
+                            Some(selection) => playback.apply_media_preset(&mpv, selection),
+                            None => playback.handle(&mpv, action),
+                        }
+                        .map_err(|error| error.to_string())
                     })
                 {
                     eprintln!("Ezra playback: {error}");
@@ -953,6 +979,15 @@ fn create_message_thread(
                     );
                 }
                 InMsg(InMsgFn::MpvCommand, InMsgArgs::Cmd(cmd)) => {
+                    if cmd.media_transition().is_some() {
+                        let restored = ezra_playback
+                            .as_mut()
+                            .ok()
+                            .map(|playback| playback.restore_preset_baseline(&mpv));
+                        if let Some(Err(error)) = restored {
+                            eprintln!("Could not restore playback settings: {error:#}");
+                        }
+                    }
                     send_command(cmd);
                 }
                 msg => {
@@ -975,7 +1010,11 @@ mod tests {
         assert_eq!(state.playback_restarted(), None);
         state.file_loaded();
         assert_eq!(state.playback_restarted(), Some(load_id));
+        assert!(state.is_ready(load_id));
+        assert!(!state.is_ready(load_id + 1));
         assert_eq!(state.playback_restarted(), None);
+        state.begin_transition(true);
+        assert!(!state.is_ready(load_id));
     }
 
     #[test]

@@ -6,13 +6,14 @@
     const updateCommand = 'expanded-updates';
     const playerCommand = 'ezra-playback';
     const channelKey = 'stremio-expanded-update-channel';
-    const clickToPauseKey = 'stremio-expanded-click-to-pause';
     const defaultPresetKey = 'stremio-expanded-playback-default-v1';
+    const animePresetKey = 'stremio-expanded-playback-anime-v1';
+    const liveActionPresetKey = 'stremio-expanded-playback-live-action-v1';
     const presetNames = ['Off', 'Anime4K Mode A (HQ)', 'Anime4K Mode B (HQ)', 'Anime4K Mode C (HQ)',
         'Anime4K Mode A+A (HQ)', 'Anime4K Mode B+B (HQ)', 'Anime4K Mode C+A (HQ)', 'FSR'];
     const pending = new Map();
     const navigation = window.navigation && 'oncurrententrychange' in window.navigation ? window.navigation : null;
-    let updatePanel, playbackButton, playbackDialog, observer, mountQueued;
+    let updatePanel, playbackButton, playbackDialog, observer, mountQueued, playerLoad;
 
     function element(tag, label) {
         const node = document.createElement(tag);
@@ -35,16 +36,54 @@
         try {return localStorage.getItem(key);} catch {return null;}
     }
 
-    function readPreset() {
+    function readPreset(key) {
         try {
-            const preset = JSON.parse(preference(defaultPresetKey) || 'null');
+            const preset = JSON.parse(preference(key) || 'null');
             return Number.isInteger(preset?.shader) && preset.shader >= 0 && preset.shader < presetNames.length &&
                 Number.isInteger(preset.sharpening) && preset.sharpening >= 0 && preset.sharpening <= 150 &&
                 typeof preset.blur === 'boolean' ? preset : null;
         } catch {return null;}
     }
 
-    let startupPreset = readPreset();
+    function playerTitle(path) {
+        const [, route, , , , type, encodedId] = path.split('/');
+        if (route !== 'player' || !['movie', 'series', 'anime'].includes(type) || !encodedId) return null;
+        try {
+            const id = decodeURIComponent(encodedId);
+            if (!/^[\w.:-]{1,256}$/.test(id)) return null;
+            return {type, id, key: 'stremio-expanded-playback-title-v1:' + type + ':' + id};
+        } catch {return null;}
+    }
+
+    async function presetForPlayer(path) {
+        const title = playerTitle(path);
+        const global = readPreset(defaultPresetKey);
+        if (!title) return global;
+        const own = readPreset(title.key);
+        if (own) return own;
+        const anime = readPreset(animePresetKey), liveAction = readPreset(liveActionPresetKey);
+        if (!anime && !liveAction) return global;
+        try {
+            const category = await window.__stremioForkLists?.playbackCategory(title.id, title.type);
+            if (category === 'anime') return anime ?? global;
+            if (category === 'live-action') return liveAction ?? global;
+        } catch { /* An unavailable Library or index can fall back to the global preset. */ }
+        return global;
+    }
+
+    async function applyPlayerPreset({loadId, ready}) {
+        if (!Number.isSafeInteger(loadId) || loadId <= 0) return;
+        const path = location.hash.split('?')[0];
+        if (ready === false && (!playerLoad || loadId > playerLoad.id))
+            playerLoad = {id:loadId, path, preset:activePlayer() ? presetForPlayer(path) : null};
+        const load = playerLoad;
+        if (ready !== true || !activePlayer() || load?.id !== loadId || load.path !== path || load.sent) return;
+        load.sent = true;
+        const preset = await load.preset;
+        if (!preset || playerLoad !== load || location.hash.split('?')[0] !== path) return;
+        const {shader, sharpening, blur} = preset;
+        send(playerCommand, 'media-preset-' + [loadId, shader, sharpening, Number(blur)].join('-'));
+    }
 
     function updateRequest(action, details) {
         return new Promise((resolve, reject) => {
@@ -174,6 +213,7 @@
         if (!player) return;
         playbackDialog?.dispose();
         const popup = element('dialog');
+        popup.playerPath = location.hash.split('?')[0];
         popup.className = 'expanded-tools expanded-playback-dialog';
         popup.setAttribute('aria-label', 'Playback Tools');
         // Keep dialog interactions off the player's global gesture handlers.
@@ -261,23 +301,15 @@
             }
             renderMessage();
         });
-        const clickToPause = button('', () => {
-            const on = preference(clickToPauseKey) !== 'on';
-            try {
-                localStorage.setItem(clickToPauseKey, on ? 'on' : 'off');
-                showClickToPause();
-            } catch {
-                feedback = 'Could not save click-to-pause.';
-                renderMessage();
-            }
-        });
-        clickToPause.setAttribute('aria-label', 'Click video to pause');
-        function showClickToPause() {
-            const enabled = preference(clickToPauseKey) === 'on';
-            clickToPause.textContent = enabled ? 'On' : 'Off';
-            clickToPause.setAttribute('aria-pressed', String(enabled));
-        }
-        showClickToPause();
+        const titleKey = playerTitle(popup.playerPath)?.key;
+        const scope = element('select');
+        scope.id = 'expanded-playback-preset-scope';
+        if (titleKey) scope.append(new Option('This title', titleKey));
+        scope.append(new Option('Anime default', animePresetKey), new Option('Live Action default', liveActionPresetKey),
+            new Option('Global default', defaultPresetKey));
+        scope.value = titleKey ?? defaultPresetKey;
+        const presetLabel = element('label', 'Playback preset');
+        presetLabel.htmlFor = scope.id;
         const presetSummary = element('span');
         const saveDefault = button('Save current preset', () => {
             applySharpening();
@@ -285,27 +317,31 @@
                 blur:blur.getAttribute('aria-pressed') === 'true'};
             savePreset(preset);
         });
-        const clearDefault = button('Clear default preset', () => savePreset(null));
+        const clearDefault = button('Clear preset', () => savePreset(null));
+        scope.addEventListener('change', () => {
+            feedback = '';
+            showSavedPreset();
+            renderMessage();
+        });
         function savePreset(preset) {
             try {
-                if (preset) localStorage.setItem(defaultPresetKey, JSON.stringify(preset));
-                else localStorage.removeItem(defaultPresetKey);
-                startupPreset = null;
-                showDefaultPreset();
-                feedback = preset ? 'Default saved for next launch.' : 'Default preset cleared.';
+                if (preset) localStorage.setItem(scope.value, JSON.stringify(preset));
+                else localStorage.removeItem(scope.value);
+                showSavedPreset();
+                feedback = preset ? 'Preset saved for future playback.' : 'Saved preset cleared.';
             } catch {
-                feedback = 'Could not save the default preset.';
+                feedback = 'Could not save the playback preset.';
             }
             renderMessage();
         }
-        function showDefaultPreset() {
-            const preset = readPreset();
+        function showSavedPreset() {
+            const preset = readPreset(scope.value);
             presetSummary.textContent = preset
                 ? presetNames[preset.shader] + ' / ' + preset.sharpening + '% / Blur ' + (preset.blur ? 'On' : 'Off')
-                : 'No default saved';
+                : 'No preset saved';
             clearDefault.disabled = !preset;
         }
-        showDefaultPreset();
+        showSavedPreset();
         const show = status => {
             blur.disabled = shader.disabled = copy.disabled = !status.ready;
             crop.disabled = !status.ready || status.crop === 'detecting';
@@ -352,14 +388,13 @@
         presetActions.append(saveDefault, clearDefault);
         const presetControls = element('div');
         presetControls.className = 'expanded-preset-controls';
-        presetControls.append(presetSummary, presetActions);
+        presetControls.append(scope, presetSummary, presetActions);
         fields.append(
             field(element('span', 'Ambient blur'), blur),
             field(element('span', 'Black bars'), crop),
             field(shaderLabel, selectWrap),
             field(sharpeningLabel, sharpeningControl),
-            field(element('span', 'Click video to pause'), clickToPause),
-            field(element('span', 'Default preset'), presetControls)
+            field(presetLabel, presetControls)
         );
         const messages = element('div');
         messages.className = 'expanded-playback-messages';
@@ -403,10 +438,7 @@
             pending.delete(payload.requestId);
             receive?.(payload);
         } else if (name === 'expanded-playback-status') playbackDialog?.showStatus(payload);
-        else if (name === 'mpv-event-video-ready' && payload.ready === true && activePlayer() && startupPreset) {
-            const {shader, sharpening, blur} = startupPreset;
-            send(playerCommand, 'startup-preset-' + [shader, sharpening, Number(blur)].join('-'));
-        }
+        else if (name === 'mpv-event-video-ready') void applyPlayerPreset(payload);
     });
 
     const activeHelp = () => /^#\/settings\/help\/?(?:\?|$)/.test(location.hash);
@@ -425,7 +457,8 @@
             }
         } else updatePanel?.remove();
         const inPlayer = activePlayer();
-        if (playbackDialog && (!inPlayer || !playbackDialog.isConnected)) playbackDialog.dispose();
+        if (playbackDialog && (!inPlayer || !playbackDialog.isConnected ||
+            playbackDialog.playerPath !== location.hash.split('?')[0])) playbackDialog.dispose();
         if (inPlayer) {
             // Attach to the controls layer, not the clipped row that holds the native buttons.
             const bar = document.querySelector('[class*="player-container-"] [class*="control-bar-container-"]');
@@ -689,11 +722,6 @@
         if (event.repeat) return;
         if (dialogOpen) playbackDialog.close();
         else showPlayback();
-    }, true);
-    window.addEventListener('click', event => {
-        if (!activePlayer() || event.button !== 0 || preference(clickToPauseKey) === 'on') return;
-        const surface = event.target.closest?.('[class*="video-container-"]');
-        if (surface?.parentElement?.matches('[class*="player-container-"]')) event.stopPropagation();
     }, true);
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once: true});
     else start();

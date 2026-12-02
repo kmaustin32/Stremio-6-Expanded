@@ -926,6 +926,27 @@
         location.origin !== 'https://web.stremio.com') return;
     window.addEventListener('pagehide', () => titleLookup?.flush());
     window.__stremioForkLists = {
+        async playbackCategory(id, type) {
+            const uid = accountId(parse(localStorage.getItem('profile')));
+            if (uid) {
+                const entry = loadLists(uid);
+                await entry.ready;
+                if (accountId(parse(localStorage.getItem('profile'))) !== uid) return null;
+                if (entry.record) {
+                    const lists = decodeLists(entry.record);
+                    const manual = defaults.find(({id: category}) =>
+                        lists.find(list => list.id === category)?.items.includes(id));
+                    if (manual) return manual.id;
+                }
+            }
+            if (automaticCategory({_id:id, type}, animeIndex) === 'anime') return 'anime';
+            if (/^tt\d+$/.test(id)) {
+                refreshAnimeIndex();
+                if (!animeIndex) await indexRequest;
+                if (!animeIndex) return null;
+            }
+            return automaticCategory({_id:id, type}, animeIndex);
+        },
         async exportLists() {
             const uid = accountId(parse(localStorage.getItem('profile')));
             if (!uid) return null;

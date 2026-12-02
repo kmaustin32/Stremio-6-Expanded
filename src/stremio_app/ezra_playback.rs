@@ -6,6 +6,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const COMMAND: &str = "ezra-playback";
+pub const MEDIA_PRESET: &str = "media-preset-";
 
 const PRESETS: &str = include_str!("ezra_assets/presets.json");
 const DETECTOR: &str = "fork_bar_detection.lua";
@@ -43,7 +44,13 @@ struct Preset {
 pub struct Playback {
     directory: PathBuf,
     presets: Vec<Preset>,
-    startup_applied: bool,
+    preset_baseline: Option<PresetBaseline>,
+}
+
+struct PresetBaseline {
+    shaders: String,
+    shader_options: String,
+    border_background: String,
 }
 
 fn write_asset(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -80,7 +87,7 @@ impl Playback {
         Ok(Self {
             directory,
             presets: serde_json::from_str(PRESETS)?,
-            startup_applied: false,
+            preset_baseline: None,
         })
     }
 
@@ -257,10 +264,17 @@ impl Playback {
             "sharpening": sharpening, "report": report})
     }
 
-    fn apply_startup_preset(&mut self, mpv: &Mpv, selection: &str) -> Result<()> {
-        if self.startup_applied {
+    pub fn apply_media_preset(&mut self, mpv: &Mpv, selection: &str) -> Result<()> {
+        // Repeated readiness for the same media must leave live edits alone.
+        if self.preset_baseline.is_some()
+            || mpv.get_property::<i64>("video-params/w").unwrap_or(0) <= 0
+        {
             return Ok(());
         }
+        self.apply_preset(mpv, selection)
+    }
+
+    fn apply_preset(&mut self, mpv: &Mpv, selection: &str) -> Result<()> {
         let mut parts = selection.split('-');
         let shader = parts.next().and_then(|value| value.parse::<usize>().ok());
         let enhancement = parts.next().and_then(|value| value.parse::<u8>().ok());
@@ -286,14 +300,35 @@ impl Playback {
         let gpu_next = mpv
             .get_property::<String>("current-vo")
             .is_ok_and(|vo| vo == "gpu-next");
-        self.set_upscaling(mpv, files)?;
-        self.set_sharpening(mpv, if gpu_next { amount } else { 0 })?;
-        mpv.set_property("border-background", blur)?;
-        self.startup_applied = true;
+        self.preset_baseline = Some(PresetBaseline {
+            shaders: mpv.get_property("glsl-shaders")?,
+            shader_options: mpv.get_property("glsl-shader-opts")?,
+            border_background: mpv.get_property("border-background")?,
+        });
+        let result = (|| {
+            self.set_upscaling(mpv, files)?;
+            self.set_sharpening(mpv, if gpu_next { amount } else { 0 })?;
+            mpv.set_property("border-background", blur)?;
+            Ok(())
+        })();
+        if result.is_err() {
+            let _ = self.restore_preset_baseline(mpv);
+        }
+        result
+    }
+
+    pub fn restore_preset_baseline(&mut self, mpv: &Mpv) -> Result<()> {
+        let Some(baseline) = &self.preset_baseline else {
+            return Ok(());
+        };
+        mpv.set_property("glsl-shader-opts", baseline.shader_options.as_str())?;
+        mpv.set_property("glsl-shaders", baseline.shaders.as_str())?;
+        mpv.set_property("border-background", baseline.border_background.as_str())?;
+        self.preset_baseline = None;
         Ok(())
     }
 
-    pub fn handle(&mut self, mpv: &Mpv, action: &str) -> Result<()> {
+    pub fn handle(&self, mpv: &Mpv, action: &str) -> Result<()> {
         if mpv.get_property::<i64>("video-params/w").unwrap_or(0) <= 0 {
             return Ok(());
         }
@@ -314,7 +349,9 @@ impl Playback {
                 let enabled = mpv.get_property::<String>("border-background")? != "blur";
                 let mode = if enabled { "blur" } else { "color" };
                 mpv.set_property("border-background", mode)?;
-                fs::write(self.directory.join("border-blur.txt"), mode)?;
+                if self.preset_baseline.is_none() {
+                    fs::write(self.directory.join("border-blur.txt"), mode)?;
+                }
                 let text = if enabled {
                     "Ambient border blur: On"
                 } else {
@@ -330,9 +367,6 @@ impl Playback {
             "upscaling-off" => {
                 self.set_upscaling(mpv, &[])?;
                 mpv.command("show-text", &["Upscaling: Off"])?;
-            }
-            action if action.starts_with("startup-preset-") => {
-                self.apply_startup_preset(mpv, &action["startup-preset-".len()..])?;
             }
             action if action.starts_with("sharpen-") => {
                 let amount = action["sharpen-".len()..]
@@ -365,7 +399,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn startup_preset_validates_selection_and_applies_only_once() {
+    fn media_presets_validate_and_restore_the_unprofiled_configuration() {
         let mpv = Mpv::with_initializer(|initializer| {
             initializer.set_property("load-scripts", "no")?;
             initializer.set_property("vo", "null")?;
@@ -375,26 +409,40 @@ mod tests {
         let mut playback = Playback {
             directory: PathBuf::from("test-shaders"),
             presets: serde_json::from_str(PRESETS).expect("test presets"),
-            startup_applied: false,
+            preset_baseline: None,
         };
+        mpv.set_property("glsl-shaders", "custom-one.glsl;custom-two.glsl")
+            .unwrap();
+        mpv.set_property("glsl-shader-opts", "other/strength=5")
+            .unwrap();
+        mpv.set_property("border-background", "color").unwrap();
+        let original_shaders = Playback::active_shaders(&mpv);
         for invalid in ["8-40-1", "7-151-1", "7-40-on", "7-40-1-extra"] {
-            assert!(playback.apply_startup_preset(&mpv, invalid).is_err());
-            assert!(!playback.startup_applied);
-            assert_eq!(playback.shader(&Playback::active_shaders(&mpv)).0, 0);
+            assert!(playback.apply_preset(&mpv, invalid).is_err());
+            assert!(playback.preset_baseline.is_none());
+            assert_eq!(Playback::active_shaders(&mpv), original_shaders);
         }
-        playback.apply_startup_preset(&mpv, "7-120-1").unwrap();
-        assert!(playback.startup_applied);
+        playback.apply_preset(&mpv, "7-120-1").unwrap();
+        assert!(playback.preset_baseline.is_some());
         assert_eq!(playback.shader(&Playback::active_shaders(&mpv)).0, 7);
         assert_eq!(
             mpv.get_property::<String>("border-background").unwrap(),
             "blur"
         );
         assert!(!playback.is_sharpening_active(&Playback::active_shaders(&mpv)));
-        playback.apply_startup_preset(&mpv, "0-0-0").unwrap();
-        assert_eq!(playback.shader(&Playback::active_shaders(&mpv)).0, 7);
+        playback.restore_preset_baseline(&mpv).unwrap();
+        assert_eq!(Playback::active_shaders(&mpv), original_shaders);
         assert_eq!(
             mpv.get_property::<String>("border-background").unwrap(),
-            "blur"
+            "color"
         );
+        assert_eq!(
+            mpv.get_property::<String>("glsl-shader-opts").unwrap(),
+            "other/strength=5"
+        );
+        playback.apply_preset(&mpv, "1-0-0").unwrap();
+        assert_eq!(playback.shader(&Playback::active_shaders(&mpv)).0, 1);
+        playback.restore_preset_baseline(&mpv).unwrap();
+        assert_eq!(Playback::active_shaders(&mpv), original_shaders);
     }
 }

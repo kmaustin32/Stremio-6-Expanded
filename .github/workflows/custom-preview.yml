@@ -91,8 +91,8 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - **Playback:** Single-click pause and resume is built into the player. The Playback Tools toggle has been removed.
-          - **Playback presets:** Save your upscaler, Enhancement and ambient blur per title, or set defaults for Anime and Live Action. Existing global defaults carry forward. Black-bar crops stay per video.
+          - **Playback presets apply immediately.** Select a saved preset in Playback Tools to change the upscaler, Enhancement level, and ambient blur while the video is playing.
+          - Use **Apply preset** to restore the selected preset after a temporary adjustment. Your saved presets carry over when you update.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

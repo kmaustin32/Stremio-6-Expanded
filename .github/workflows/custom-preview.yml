@@ -91,7 +91,9 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - **Subtitle size:** Removed 33% and 67% from Settings, the in-player subtitle controls, and the subtitle-size shortcuts. The 25% and 50% options remain available.
+          - **Playback shortcuts:** J and L seek ten seconds, and K pauses or resumes. Single-click pause is opt-in from Playback Tools.
+          - **Default preset:** Save the current upscaler, Enhancement level, and ambient blur for the next launch. Black-bar crops stay per video.
+          - **Library:** Rating and release date sorts reuse cached metadata across launches. The artwork compatibility test now covers Stremio's updated episode views.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

@@ -43,6 +43,7 @@ struct Preset {
 pub struct Playback {
     directory: PathBuf,
     presets: Vec<Preset>,
+    startup_applied: bool,
 }
 
 fn write_asset(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
@@ -79,6 +80,7 @@ impl Playback {
         Ok(Self {
             directory,
             presets: serde_json::from_str(PRESETS)?,
+            startup_applied: false,
         })
     }
 
@@ -255,11 +257,58 @@ impl Playback {
             "sharpening": sharpening, "report": report})
     }
 
-    pub fn handle(&self, mpv: &Mpv, action: &str) -> Result<()> {
+    fn apply_startup_preset(&mut self, mpv: &Mpv, selection: &str) -> Result<()> {
+        if self.startup_applied {
+            return Ok(());
+        }
+        let mut parts = selection.split('-');
+        let shader = parts.next().and_then(|value| value.parse::<usize>().ok());
+        let enhancement = parts.next().and_then(|value| value.parse::<u8>().ok());
+        let blur = match parts.next() {
+            Some("0") => "color",
+            Some("1") => "blur",
+            _ => return Err(anyhow!("Invalid ambient blur in default preset")),
+        };
+        let files = match shader {
+            Some(0) => &[][..],
+            Some(index) => self
+                .presets
+                .get(index - 1)
+                .context("Invalid default upscaler")?
+                .files
+                .as_slice(),
+            None => return Err(anyhow!("Invalid default upscaler")),
+        };
+        let amount = enhancement
+            .filter(|value| *value <= MAX_SHARPENING)
+            .context("Invalid default Enhancement")?;
+        anyhow::ensure!(parts.next().is_none(), "Invalid default preset");
+        let gpu_next = mpv
+            .get_property::<String>("current-vo")
+            .is_ok_and(|vo| vo == "gpu-next");
+        self.set_upscaling(mpv, files)?;
+        self.set_sharpening(mpv, if gpu_next { amount } else { 0 })?;
+        mpv.set_property("border-background", blur)?;
+        self.startup_applied = true;
+        Ok(())
+    }
+
+    pub fn handle(&mut self, mpv: &Mpv, action: &str) -> Result<()> {
         if mpv.get_property::<i64>("video-params/w").unwrap_or(0) <= 0 {
             return Ok(());
         }
         match action {
+            "toggle-pause" => mpv.command("cycle", &["pause"])?,
+            "seek-back-10" | "seek-forward-10" => {
+                if mpv.get_property::<bool>("seekable").unwrap_or(false) {
+                    let offset = if action == "seek-back-10" {
+                        "-10"
+                    } else {
+                        "10"
+                    };
+                    mpv.command("seek", &[offset, "relative+exact"])?;
+                }
+            }
             "detect" => mpv.command("script-message-to", &["fork_bar_detection", "detect"])?,
             "blur" => {
                 let enabled = mpv.get_property::<String>("border-background")? != "blur";
@@ -281,6 +330,9 @@ impl Playback {
             "upscaling-off" => {
                 self.set_upscaling(mpv, &[])?;
                 mpv.command("show-text", &["Upscaling: Off"])?;
+            }
+            action if action.starts_with("startup-preset-") => {
+                self.apply_startup_preset(mpv, &action["startup-preset-".len()..])?;
             }
             action if action.starts_with("sharpen-") => {
                 let amount = action["sharpen-".len()..]
@@ -305,5 +357,44 @@ impl Playback {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn startup_preset_validates_selection_and_applies_only_once() {
+        let mpv = Mpv::with_initializer(|initializer| {
+            initializer.set_property("load-scripts", "no")?;
+            initializer.set_property("vo", "null")?;
+            Ok(())
+        })
+        .expect("test mpv");
+        let mut playback = Playback {
+            directory: PathBuf::from("test-shaders"),
+            presets: serde_json::from_str(PRESETS).expect("test presets"),
+            startup_applied: false,
+        };
+        for invalid in ["8-40-1", "7-151-1", "7-40-on", "7-40-1-extra"] {
+            assert!(playback.apply_startup_preset(&mpv, invalid).is_err());
+            assert!(!playback.startup_applied);
+            assert_eq!(playback.shader(&Playback::active_shaders(&mpv)).0, 0);
+        }
+        playback.apply_startup_preset(&mpv, "7-120-1").unwrap();
+        assert!(playback.startup_applied);
+        assert_eq!(playback.shader(&Playback::active_shaders(&mpv)).0, 7);
+        assert_eq!(
+            mpv.get_property::<String>("border-background").unwrap(),
+            "blur"
+        );
+        assert!(!playback.is_sharpening_active(&Playback::active_shaders(&mpv)));
+        playback.apply_startup_preset(&mpv, "0-0-0").unwrap();
+        assert_eq!(playback.shader(&Playback::active_shaders(&mpv)).0, 7);
+        assert_eq!(
+            mpv.get_property::<String>("border-background").unwrap(),
+            "blur"
+        );
     }
 }

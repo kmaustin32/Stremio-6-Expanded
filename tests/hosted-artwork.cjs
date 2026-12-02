@@ -79,21 +79,24 @@ const artwork = ['next_episode.js','episode_artwork.js','artwork.js'].map(name =
             window.manualNextClicks=0;
             const require = window.artworkRequire;
             const sources = Object.entries(window.artworkSources);
-            const find = predicate => {
+            const find = (name, predicate) => {
                 const matches = sources.filter(([,source]) => predicate(source));
-                if (matches.length !== 1) throw Error('Hosted artwork contract changed: ' + matches.map(([id])=>id));
+                if (matches.length !== 1) throw Error('Hosted artwork contract changed for ' + name +
+                    ' (matched ' + matches.length + ' modules)');
                 return require(matches[0][0]);
             };
-            const React = find(source => source.includes('react.element') && source.includes('react.forward_ref') && source.includes('createContext'));
-            const ReactDOM = find(source => source.includes('createRoot') && source.includes('react-dom'));
-            const MetaItem = find(source => source.includes('displayName="MetaItem"'));
-            const Video = find(source => source.includes('shouldScroll') && source.includes('seasonWatched') && source.includes('renderLabel:'));
-            if (!Video.Placeholder) throw Error('Keep native Video.Placeholder when wrapping artwork');
-            const Episodes = find(source => source.includes('metaItem') && source.includes('onSeasonSelect') && source.includes('SEARCH_NO_RESULTS')).default;
-            const Next = find(source => source.includes('PLAYER_NEXT_VIDEO_BUTTON_WATCH') && source.includes('fallbackSrc:'));
-            const Home = find(source => source.includes('artwork-container') && source.includes('hideSpoilers') && source.includes('metaDetailsStreams')).default;
-            const Drawer = find(source => source.includes('seriesInfo') && source.includes('closeSideDrawer') && source.includes('c.Video')).default;
-            const Still = find(source => source.includes('.still') && source.includes('renderFallback:') && source.includes('thumbnail')).default;
+            const React = find('React', source => source.includes('react.element') && source.includes('react.forward_ref') && source.includes('createContext'));
+            const ReactDOM = find('React DOM', source => source.includes('createRoot') && source.includes('react-dom'));
+            const MetaItem = find('Library poster', source => source.includes('displayName="MetaItem"'));
+            const Episodes = find('episode selection', source => source.includes('metaItem') && source.includes('onSeasonSelect') &&
+                source.includes('SEARCH_NO_RESULTS')).default;
+            const Next = find('next episode', source => source.includes('PLAYER_NEXT_VIDEO_BUTTON_WATCH') && source.includes('fallbackSrc:'));
+            const Home = find('Home artwork', source => source.includes('artwork-container') && source.includes('hideSpoilers') &&
+                source.includes('metaDetailsStreams')).default;
+            const Drawer = find('player episode drawer', source => source.includes('seriesInfo') && source.includes('closeSideDrawer') &&
+                /videos:\w+\.videos\b|\.Video\b/.test(source)).default;
+            const Still = find('episode still', source => source.includes('.still') &&
+                source.includes('renderFallback:') && source.includes('thumbnail')).default;
             const el = React.createElement;
             const root = document.createElement('div');
             root.id = 'artwork-fixture-root';

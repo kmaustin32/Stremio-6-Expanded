@@ -4,6 +4,12 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.2.3
+
+- **J** and **L** seek ten seconds, and **K** pauses or resumes. **Playback Tools → Click video to pause** adds the same action to a single click. Double-click fullscreen and hold-to-speed still work.
+- **Save current preset** in Playback Tools saves your current upscaler, Enhancement level, and ambient blur as the default for the next launch. **Clear default preset** removes it. Black-bar crops are still set per video.
+- Library rating and release-date sorts reuse recent metadata across launches. The hosted artwork tests now cover Stremio's updated episode views.
+
 ## What's new in 5.2.2
 
 The smaller subtitle sizes are **25%** and **50%**, available in **Settings → Player** and the subtitle menu during playback. The `-` and `=` shortcuts also step through them. Version 5.2.2 removes the 33% and 67% options. Subtitles using original ASS styling can keep the size authored in the subtitle file.
@@ -35,6 +41,7 @@ Open **Playback Tools** above the seek bar for ambient border blur, black-bar de
 | Shortcut | Action |
 | --- | --- |
 | **Alt+X** | Open or close Playback Tools |
+| **J / K / L** | Go back 10 seconds, pause or resume, or go forward 10 seconds |
 | **Ctrl+B** | Toggle ambient border blur |
 | **Ctrl+Shift+C** | Detect baked-in black bars for the current video. Press again to restore the full frame. |
 | **Ctrl+1–6** | Select an Anime4K HQ preset |

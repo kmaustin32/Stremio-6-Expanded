@@ -866,7 +866,7 @@ fn create_message_thread(
 
         // -- InMsg handler loop --
 
-        let ezra_playback = crate::stremio_app::ezra_playback::Playback::new(&mpv);
+        let mut ezra_playback = crate::stremio_app::ezra_playback::Playback::new(&mpv);
         if let Err(error) = &ezra_playback {
             eprintln!("Could not set up Ezra playback controls: {error:#}");
         }
@@ -887,7 +887,7 @@ fn create_message_thread(
                     continue;
                 }
                 if let Err(error) = ezra_playback
-                    .as_ref()
+                    .as_mut()
                     .map_err(|error| error.to_string())
                     .and_then(|playback| {
                         playback

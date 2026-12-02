@@ -44,6 +44,36 @@ test('metadata lookups deduplicate requests and limit concurrent fetches', async
     assert.equal(lookup.read('e'), null);
 });
 
+test('title metadata survives a fresh lookup and expired or unsuccessful entries are fetched again', async () => {
+    const values = new Map();
+    const storage = {getItem:key => values.get(key), setItem:(key, value) => values.set(key, value)};
+    const known = 'https://v3-cinemeta.strem.io/meta/movie/tt123.json';
+    const missing = 'https://v3-cinemeta.strem.io/meta/movie/tt456.json';
+    let clock = 1000;
+    let requests = 0;
+    const fetcher = async url => {
+        requests++;
+        return url === known ? {ok:true,json:async () => ({meta:{imdbRating:'8.1',releaseInfo:'2004'}})} : {ok:false};
+    };
+    const first = createTitleLookup(fetcher, storage, () => clock);
+    await Promise.all([first.load(known), first.load(missing)]);
+    first.flush();
+    const second = createTitleLookup(fetcher, storage, () => clock);
+    assert.deepEqual(second.read(known), {rating:8.1,releaseDate:20040000});
+    assert.equal(second.needsLoad(known), false);
+    assert.equal(second.needsLoad(missing), true);
+    await second.load(known);
+    assert.equal(requests, 2);
+    clock += 8 * 86400000;
+    const expired = createTitleLookup(fetcher, storage, () => clock);
+    assert.equal(expired.read(known), undefined);
+    await expired.load(known);
+    assert.equal(requests, 3);
+    expired.flush();
+    storage.setItem([...values.keys()][0], 'bad JSON');
+    assert.equal(createTitleLookup(fetcher, storage).needsLoad(known), true);
+});
+
 for (const memoized of [false, true]) test(`adapts ${memoized ? 'memoized' : 'plain'} hosted cards and keeps other scopes native`, () => {
     const native = {createElement(type, props, ...children) { return {type, props, children}; }, useEffect() {},
         memo(type, compare) { return {$$typeof:Symbol.for('react.memo'), type, compare}; }};
@@ -191,7 +221,9 @@ test('only the requested playback shortcuts reach the player', () => {
         addEventListener: (_, handler) => { down = handler; }};
     window.top = window;
     const location = {origin:'https://web.stremio.com', hash:'#/player/a'};
-    vm.runInNewContext(fs.readFileSync(path.join(assets, 'playback_shortcuts.js'), 'utf8'), {window,location});
+    let modal = false;
+    const document = {querySelector:() => modal};
+    vm.runInNewContext(fs.readFileSync(path.join(assets, 'playback_shortcuts.js'), 'utf8'), {window,location,document});
     const key = (code, more = {}) => down({code, ctrlKey:true, target:{},
         preventDefault() {}, stopImmediatePropagation() {}, ...more});
     key('KeyB');
@@ -200,8 +232,17 @@ test('only the requested playback shortcuts reach the player', () => {
     key('KeyF',{shiftKey:true});
     key('Digit7',{repeat:true});
     key('KeyB',{target:{closest:()=>true}});
+    for (const code of ['KeyJ','KeyK','KeyL']) key(code,{ctrlKey:false});
+    key('KeyK',{ctrlKey:false,repeat:true});
+    key('KeyK',{ctrlKey:false,shiftKey:true});
+    key('KeyL',{ctrlKey:false,target:{closest:()=>true}});
+    modal = true;
+    key('KeyJ',{ctrlKey:false});
+    modal = false;
     location.hash='#/library';
     key('KeyB');
+    key('KeyL',{ctrlKey:false});
     assert.deepEqual(sent, ['blur','detect','shader-1','shader-2','shader-3','shader-4',
-        'shader-5','shader-6','shader-7','clear'].map(action => ['ezra-playback',action]));
+        'shader-5','shader-6','shader-7','clear','seek-back-10','toggle-pause','seek-forward-10']
+        .map(action => ['ezra-playback',action]));
 });

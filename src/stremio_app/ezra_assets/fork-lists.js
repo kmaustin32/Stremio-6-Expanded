@@ -5,6 +5,9 @@
     const indexKey = 'stremio-fork-anime-imdb-index-v1';
     const indexUrl = 'https://raw.githubusercontent.com/Fribb/anime-lists/master/indices/imdb_index.json';
     const indexLifetime = 24 * 60 * 60 * 1000;
+    const titleCacheKey = 'stremio-expanded-title-metadata-v1';
+    const titleCacheLifetime = 7 * indexLifetime;
+    const titleCacheLimit = 2000;
     const defaults = [
         {id: 'anime', name: 'Anime', items: []},
         {id: 'live-action', name: 'Live Action', items: []}
@@ -71,26 +74,59 @@
             Number(left % 10000 === 0) - Number(right % 10000 === 0) || direction * (left - right);
     }
 
-    function createTitleLookup(fetcher) {
+    function createTitleLookup(fetcher, storage, now = Date.now) {
         const entries = new Map();
+        const stored = new Map();
         const waiting = [];
-        let active = 0;
+        let active = 0, saveTimer;
+        const publicTitleUrl = /^https:\/\/(?:v3-cinemeta\.strem\.io\/meta\/(?:movie|series)\/tt\d+\.json|kitsu\.app\/api\/edge\/anime\/\d+\?fields%5Banime%5D=averageRating,startDate)$/;
+        try {
+            const raw = storage?.getItem(titleCacheKey);
+            const rows = raw?.length <= 512000 ? parse(raw) : null;
+            for (const row of Array.isArray(rows) ? rows.slice(-titleCacheLimit) : []) {
+                if (!Array.isArray(row)) continue;
+                const [url, rating, releaseDate, expires] = row;
+                if (typeof url !== 'string' || !publicTitleUrl.test(url) || !Number.isFinite(expires) ||
+                    expires <= now() || expires > now() + titleCacheLifetime ||
+                    (rating !== null && (typeof rating !== 'number' || ratingValue(rating) === null)) ||
+                    (releaseDate !== null && (!Number.isInteger(releaseDate) || releaseDate < 10000000 || releaseDate > 99991231)) ||
+                    (rating === null && releaseDate === null)) continue;
+                const value = {rating, releaseDate};
+                entries.set(url, {value, expires, request:Promise.resolve()});
+                stored.set(url, row);
+            }
+        } catch { /* Keep sorting available without storage. */ }
+        function flush() {
+            if (saveTimer === undefined) return;
+            clearTimeout(saveTimer);
+            saveTimer = undefined;
+            try {storage.setItem(titleCacheKey, JSON.stringify([...stored.values()]));}
+            catch { /* The in-memory results are still available. */ }
+        }
+        function remember(url, {value, expires}) {
+            if (!storage || !publicTitleUrl.test(url) || (value.rating === null && value.releaseDate === null)) return;
+            stored.delete(url);
+            stored.set(url, [url, value.rating, value.releaseDate, expires]);
+            if (stored.size > titleCacheLimit) stored.delete(stored.keys().next().value);
+            saveTimer ??= setTimeout(flush, 500);
+        }
         const start = () => {
             if (active >= 4 || !waiting.length) return;
             active++;
             waiting.shift()().finally(() => {active--; start();});
         };
         return {
+            flush,
             read(url) {
                 return entries.get(url)?.value;
             },
             needsLoad(url) {
                 const expires = entries.get(url)?.expires;
-                return expires === undefined || expires === Infinity || expires <= Date.now();
+                return expires === undefined || expires === Infinity || expires <= now();
             },
             load(url) {
                 const cached = entries.get(url);
-                if (cached?.expires > Date.now()) return cached.request;
+                if (cached?.expires > now()) return cached.request;
                 const entry = {value: null, expires: Infinity};
                 entry.request = new Promise(resolve => {
                     waiting.push(async () => {
@@ -102,9 +138,10 @@
                             const kitsu = data?.data?.attributes;
                             entry.value = kitsu ? {rating: ratingValue(kitsu.averageRating, 100),
                                 releaseDate: releaseDateValue(kitsu.startDate)} : titleMetadata(data?.meta);
-                            entry.expires = Date.now() + indexLifetime;
+                            entry.expires = now() + titleCacheLifetime;
+                            remember(url, entry);
                         } catch {
-                            entry.expires = Date.now() + 120000;
+                            entry.expires = now() + 120000;
                         } finally {
                             resolve();
                         }
@@ -121,9 +158,13 @@
     function useTitleMetadata(React, requestKey) {
         const [, refresh] = React.useState(0);
         const [pendingKey, setPendingKey] = React.useState(null);
+        if (requestKey !== '[]' && !titleLookup) {
+            let storage;
+            try {storage = window.localStorage;} catch { /* Keep the cache in memory. */ }
+            titleLookup = createTitleLookup(window.fetch.bind(window), storage);
+        }
         React.useEffect(() => {
             if (requestKey === '[]') return;
-            titleLookup ??= createTitleLookup(window.fetch.bind(window));
             const urls = JSON.parse(requestKey).filter(url => titleLookup.needsLoad(url));
             if (!urls.length) {setPendingKey(null); return;}
             setPendingKey(requestKey);
@@ -883,6 +924,7 @@
     }
     if (window.top !== window.self || !window.chrome?.webview || window.__stremioForkLists ||
         location.origin !== 'https://web.stremio.com') return;
+    window.addEventListener('pagehide', () => titleLookup?.flush());
     window.__stremioForkLists = {
         async exportLists() {
             const uid = accountId(parse(localStorage.getItem('profile')));

@@ -254,6 +254,20 @@ const injected = ['next_episode.js','fork-lists.js','library_adapter.js','episod
         assert.ok(restored.lists.find(list => list.id === 'anime').items.includes('tt101'));
         assert.ok(restored.lists.some(list => list.name === 'Weekend'));
         await backup.getByRole('button',{name:'Done'}).click();
+        await page.waitForFunction(() => JSON.parse(localStorage.getItem('stremio-expanded-title-metadata-v1') ?? '[]').length === 3);
+        const cachedRequests = metadataCalls.filter(id => id !== 'tt103').length;
+        await page.evaluate(() => {location.hash = '#/library?forkSort=newest&forkList=all';});
+        await page.waitForURL('**/*forkSort=newest*');
+        await page.evaluate(() => {
+            // The fixture's minimal account object is not a real stored Stremio profile.
+            localStorage.removeItem('profile');
+            localStorage.removeItem('library');
+            localStorage.removeItem('library_recent');
+            location.reload();
+        });
+        await toolbar.waitFor();
+        await assertOrder(['Alpha', 'Anime Two', 'Beta Movie', 'Zeta']);
+        assert.equal(metadataCalls.filter(id => id !== 'tt103').length, cachedRequests, 'Reloading the Library uses the saved title metadata');
         assert.deepEqual(pageErrors, [], 'The hosted Library must render without uncaught errors');
         console.log('PASS: hosted Library menus, rating and release sorts, watched filters, export and restore.');
     } catch (error) {

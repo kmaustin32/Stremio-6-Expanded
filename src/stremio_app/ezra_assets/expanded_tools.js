@@ -6,6 +6,8 @@
     const updateCommand = 'expanded-updates';
     const playerCommand = 'ezra-playback';
     const channelKey = 'stremio-expanded-update-channel';
+    const clickToPauseKey = 'stremio-expanded-click-to-pause';
+    const defaultPresetKey = 'stremio-expanded-playback-default-v1';
     const presetNames = ['Off', 'Anime4K Mode A (HQ)', 'Anime4K Mode B (HQ)', 'Anime4K Mode C (HQ)',
         'Anime4K Mode A+A (HQ)', 'Anime4K Mode B+B (HQ)', 'Anime4K Mode C+A (HQ)', 'FSR'];
     const pending = new Map();
@@ -28,6 +30,21 @@
     function send(...args) {
         bridge.postMessage(JSON.stringify({id: 1, args}));
     }
+
+    function preference(key) {
+        try {return localStorage.getItem(key);} catch {return null;}
+    }
+
+    function readPreset() {
+        try {
+            const preset = JSON.parse(preference(defaultPresetKey) || 'null');
+            return Number.isInteger(preset?.shader) && preset.shader >= 0 && preset.shader < presetNames.length &&
+                Number.isInteger(preset.sharpening) && preset.sharpening >= 0 && preset.sharpening <= 150 &&
+                typeof preset.blur === 'boolean' ? preset : null;
+        } catch {return null;}
+    }
+
+    let startupPreset = readPreset();
 
     function updateRequest(action, details) {
         return new Promise((resolve, reject) => {
@@ -244,11 +261,57 @@
             }
             renderMessage();
         });
+        const clickToPause = button('', () => {
+            const on = preference(clickToPauseKey) !== 'on';
+            try {
+                localStorage.setItem(clickToPauseKey, on ? 'on' : 'off');
+                showClickToPause();
+            } catch {
+                feedback = 'Could not save click-to-pause.';
+                renderMessage();
+            }
+        });
+        clickToPause.setAttribute('aria-label', 'Click video to pause');
+        function showClickToPause() {
+            const enabled = preference(clickToPauseKey) === 'on';
+            clickToPause.textContent = enabled ? 'On' : 'Off';
+            clickToPause.setAttribute('aria-pressed', String(enabled));
+        }
+        showClickToPause();
+        const presetSummary = element('span');
+        const saveDefault = button('Save current preset', () => {
+            applySharpening();
+            const preset = {shader:Number(shader.value), sharpening:sharpening.valueAsNumber,
+                blur:blur.getAttribute('aria-pressed') === 'true'};
+            savePreset(preset);
+        });
+        const clearDefault = button('Clear default preset', () => savePreset(null));
+        function savePreset(preset) {
+            try {
+                if (preset) localStorage.setItem(defaultPresetKey, JSON.stringify(preset));
+                else localStorage.removeItem(defaultPresetKey);
+                startupPreset = null;
+                showDefaultPreset();
+                feedback = preset ? 'Default saved for next launch.' : 'Default preset cleared.';
+            } catch {
+                feedback = 'Could not save the default preset.';
+            }
+            renderMessage();
+        }
+        function showDefaultPreset() {
+            const preset = readPreset();
+            presetSummary.textContent = preset
+                ? presetNames[preset.shader] + ' / ' + preset.sharpening + '% / Blur ' + (preset.blur ? 'On' : 'Off')
+                : 'No default saved';
+            clearDefault.disabled = !preset;
+        }
+        showDefaultPreset();
         const show = status => {
             blur.disabled = shader.disabled = copy.disabled = !status.ready;
             crop.disabled = !status.ready || status.crop === 'detecting';
             sharpening.disabled = !status.ready || !status.sharpeningAvailable;
             sharpening.title = status.ready && !status.sharpeningAvailable ? 'Enhancement requires GPU Next.' : '';
+            saveDefault.disabled = !status.ready || status.shader < 0;
             if (sharpenFrame === undefined && !sharpening.matches(':active')) {
                 const value = String(status.sharpening ?? 0);
                 if (sharpening.value !== value) {
@@ -281,14 +344,22 @@
             refresh();
         };
         const refresh = () => send(playerCommand, 'status');
-        blur.disabled = crop.disabled = shader.disabled = copy.disabled = true;
+        blur.disabled = crop.disabled = shader.disabled = copy.disabled = saveDefault.disabled = true;
         const fields = element('div');
         fields.className = 'expanded-playback-fields';
+        const presetActions = element('div');
+        presetActions.className = 'expanded-preset-actions';
+        presetActions.append(saveDefault, clearDefault);
+        const presetControls = element('div');
+        presetControls.className = 'expanded-preset-controls';
+        presetControls.append(presetSummary, presetActions);
         fields.append(
             field(element('span', 'Ambient blur'), blur),
             field(element('span', 'Black bars'), crop),
             field(shaderLabel, selectWrap),
-            field(sharpeningLabel, sharpeningControl)
+            field(sharpeningLabel, sharpeningControl),
+            field(element('span', 'Click video to pause'), clickToPause),
+            field(element('span', 'Default preset'), presetControls)
         );
         const messages = element('div');
         messages.className = 'expanded-playback-messages';
@@ -298,7 +369,10 @@
         const done = button('Done', () => popup.close());
         done.className = 'expanded-playback-done';
         footer.append(copy, done);
-        popup.append(title, fields, messages, footer);
+        const content = element('div');
+        content.className = 'expanded-playback-content';
+        content.append(fields, messages);
+        popup.append(title, content, footer);
         // A modal is drawn above the player but still inherits its theme.
         player.append(popup);
         popup.showModal();
@@ -329,6 +403,10 @@
             pending.delete(payload.requestId);
             receive?.(payload);
         } else if (name === 'expanded-playback-status') playbackDialog?.showStatus(payload);
+        else if (name === 'mpv-event-video-ready' && payload.ready === true && activePlayer() && startupPreset) {
+            const {shader, sharpening, blur} = startupPreset;
+            send(playerCommand, 'startup-preset-' + [shader, sharpening, Number(blur)].join('-'));
+        }
     });
 
     const activeHelp = () => /^#\/settings\/help\/?(?:\?|$)/.test(location.hash);
@@ -451,10 +529,10 @@
             .expanded-playback-dialog {
                 box-sizing: border-box;
                 inline-size: min(32rem, calc(100vw - 1.5rem));
-                max-block-size: calc(100dvh - 1.5rem);
+                max-block-size: calc(100% - 1.5rem);
                 margin: auto;
                 padding: clamp(.85rem, 3vw, 1.35rem);
-                overflow: auto;
+                overflow: hidden;
                 border: 1px solid transparent;
                 border-color: var(--expanded-line);
                 border-radius: 1.25rem;
@@ -463,6 +541,8 @@
                 backdrop-filter: blur(10px);
                 box-shadow: 0 1.25rem 3.5rem #0005;
             }
+            .expanded-playback-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+            .expanded-playback-content { min-block-size: 0; overflow: auto; scrollbar-width: thin; }
             .expanded-playback-dialog::backdrop { background: var(--modal-backdrop-color, #0006); }
             .expanded-playback-dialog h2 { font-size: 1.2rem; margin: 0 0 1rem; }
             .expanded-playback-fields { display: grid; gap: .5rem; }
@@ -486,6 +566,9 @@
                 border-color: var(--expanded-accent);
                 background: color-mix(in srgb, var(--expanded-accent) 24%, var(--expanded-field));
             }
+            .expanded-preset-controls { display: grid; gap: .5rem; min-inline-size: 0; overflow-wrap: anywhere; }
+            .expanded-preset-actions { display: flex; flex-wrap: wrap; gap: .4rem; }
+            .expanded-preset-actions button { inline-size: auto; block-size: auto; min-block-size: 2rem; white-space: normal; }
             .expanded-playback-select { position: relative; min-inline-size: 0; }
             .expanded-playback-select select { appearance: none; padding-inline-end: 2rem; }
             .expanded-playback-select::after {
@@ -565,6 +648,7 @@
                 display: flex;
                 flex-wrap: wrap;
                 gap: .55rem;
+                margin-block-start: .35rem;
                 justify-content: space-between;
             }
             .expanded-playback-footer button { min-block-size: 2.55rem; }
@@ -605,6 +689,11 @@
         if (event.repeat) return;
         if (dialogOpen) playbackDialog.close();
         else showPlayback();
+    }, true);
+    window.addEventListener('click', event => {
+        if (!activePlayer() || event.button !== 0 || preference(clickToPauseKey) === 'on') return;
+        const surface = event.target.closest?.('[class*="video-container-"]');
+        if (surface?.parentElement?.matches('[class*="player-container-"]')) event.stopPropagation();
     }, true);
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once: true});
     else start();

@@ -1,9 +1,9 @@
 # Keeping official updates compatible with the fork
 
 The current official baseline is `Stremio/stremio-shell-ng` main at
-`e148e2a6801b4af3afd143262f2280a866da7c87` (integrated on 2026-11-20).
-It adds the `sub-bold` and `force-media-title` properties. The fork's release
-version remains separate from the official release tags.
+`1d4d5fc8dae334f5722e5fe2ded6d390f8768bd9`. It includes streaming server
+4.23.0 and a change that preserves magnet and torrent associations when the
+official updater runs. Expanded uses its own updater, installer, and release tags.
 
 ## Integration workflow
 

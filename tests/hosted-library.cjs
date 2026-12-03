@@ -115,6 +115,14 @@ const injected = ['next_episode.js','fork-lists.js','library_adapter.js','episod
         await page.waitForFunction(() => window.__stremioExpandedArtwork === true);
         await page.waitForFunction(() => [...document.querySelectorAll('img')].filter(image =>
             image.src === 'https://library-art.test/background.svg' && image.complete && image.naturalWidth > 0).length >= 2);
+        const createList = toolbar.getByRole('button',{name:'Create list',exact:true});
+        await page.keyboard.press('Tab');
+        await createList.focus();
+        assert.ok(await createList.evaluate(button => {
+            const style = getComputedStyle(button);
+            return button.matches(':focus-visible') && style.outlineStyle === 'solid' &&
+                parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset) <= 0;
+        }), 'The Library toolbar keeps its keyboard focus outline inside the button');
         assert.equal(await page.getByRole('button',{name:'Lists',exact:true}).count(),0);
         await toolbar.getByText('Anime',{exact:true}).click();
         await page.waitForURL('**/*forkList=anime*');
@@ -181,8 +189,20 @@ const injected = ['next_episode.js','fork-lists.js','library_adapter.js','episod
             await page.waitForURL(url => new URLSearchParams(url.hash.split('?')[1]).get('forkSort') === value);
         };
         await sortMenu.click();
-        const orderLabels = await page.locator('[class*="option-"][class*="button-container-"]').allTextContents();
+        const orderOptions = page.locator('[class*="option-"][class*="button-container-"]');
+        const orderLabels = await orderOptions.allTextContents();
         assert.deepEqual(orderLabels, ['A–Z', 'Z–A', 'Last Watched', 'Highest Rated', 'Newest', 'Oldest', 'Watched', 'Not Watched']);
+        await page.keyboard.press('Tab');
+        for (const [option, start] of [[orderOptions.first(), true], [orderOptions.last(), false]]) {
+            await option.focus();
+            assert.ok(await option.evaluate((item, start) => {
+                const menu = getComputedStyle(item.parentElement), style = getComputedStyle(item);
+                const corners = start ? ['borderStartStartRadius','borderStartEndRadius'] :
+                    ['borderEndStartRadius','borderEndEndRadius'];
+                return item.matches(':focus-visible') && style.outlineStyle === 'solid' &&
+                    corners.every(corner => parseFloat(menu[corner]) > 0 && menu[corner] === style[corner]);
+            }, start), 'The first and last focus outlines follow the dropdown corners');
+        }
         await page.getByText('Highest Rated',{exact:true}).click();
         await page.waitForURL(url => url.hash.includes('forkSort=highest-rated') && url.hash.includes('forkList=anime'));
         await assertOrder(['Anime Two', 'Alpha']);
@@ -210,6 +230,12 @@ const injected = ['next_episode.js','fork-lists.js','library_adapter.js','episod
         await alpha.locator('a').first().click({modifiers:['Control']});
         const zeta = page.locator('[class*="meta-item-container-"]').filter({hasText:'Zeta'}).last();
         await zeta.locator('a').first().click({modifiers:['Control']});
+        const selectedPosters = page.locator('[data-fork-list-selected] [class*="poster-container-"]');
+        await selectedPosters.last().waitFor();
+        assert.deepEqual(await selectedPosters.evaluateAll(posters => posters.map(poster => {
+            const style = getComputedStyle(poster);
+            return [style.outlineStyle,style.outlineWidth,style.outlineOffset];
+        })), [['solid','3px','-3px'],['solid','3px','-3px']]);
         await toolbar.getByRole('button',{name:'Add to list (2)',exact:true}).click({timeout:5000});
         const add = page.getByRole('dialog',{name:'Add to list'});
         await add.getByRole('checkbox',{name:'Favorites',exact:true}).check();

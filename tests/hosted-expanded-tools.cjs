@@ -43,6 +43,17 @@ async function waitInView(locator, message) {
     }
 }
 
+async function assertInsetFocus(control, accent) {
+    const focus = await control.evaluate(element => {
+        const style = getComputedStyle(element);
+        return {visible:element.matches(':focus-visible'), style:style.outlineStyle,
+            width:parseFloat(style.outlineWidth), offset:parseFloat(style.outlineOffset), color:style.outlineColor};
+    });
+    assert.ok(focus.visible && focus.style === 'solid' && focus.width > 0, 'Keyboard focus must be visible');
+    assert.ok(focus.width + focus.offset <= 0, 'The focus outline must fit inside the control');
+    if (accent) assert.equal(focus.color, accent, 'The focus outline follows the selected theme');
+}
+
 (async () => {
     const browser = await chromium.launch({headless:true, executablePath:[process.env.STREMIO_TEST_BROWSER,
         'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
@@ -151,6 +162,11 @@ async function waitInView(locator, message) {
         await versionHeading.waitFor();
         await waitInView(checkForUpdates, 'The card must reappear after returning to Help and about');
         const channel = updates.getByLabel('Update channel');
+        await page.keyboard.press('Tab');
+        await channel.focus();
+        await assertInsetFocus(channel);
+        await checkForUpdates.focus();
+        await assertInsetFocus(checkForUpdates);
         const defaultChannel = version.includes('-custom.') ? 'beta' : 'stable';
         assert.equal(await channel.inputValue(), defaultChannel, 'The default channel matches the installed release type');
         await channel.selectOption('stable');
@@ -204,6 +220,10 @@ async function waitInView(locator, message) {
         await toolsButton.hover();
         assert.equal(await toolsButton.evaluate(button => getComputedStyle(button).outlineColor), await seekAccent(),
             'The hover outline follows the seek bar accent');
+        assert.ok(await toolsButton.evaluate(button => {
+            const style = getComputedStyle(button);
+            return parseFloat(style.outlineWidth) + parseFloat(style.outlineOffset) <= 0;
+        }), 'The hover outline fits inside the Playback Tools button');
         assert.equal(await toolsButton.evaluate(button => getComputedStyle(button).backgroundColor), 'rgba(0, 0, 0, 0)',
             'The fill clears on hover like Skip Outro');
         assert.deepEqual(await toolsButton.boundingBox(), normalButton, 'Hover must not move or resize the button');
@@ -299,8 +319,10 @@ async function waitInView(locator, message) {
         assert.equal(await detect.evaluate(button => getComputedStyle(button).borderColor), await seekAccent());
         await detect.focus();
         await page.keyboard.press('Tab');
-        assert.ok(await upscaling.evaluate(select => select.matches(':focus-visible')));
-        assert.equal(await upscaling.evaluate(select => getComputedStyle(select).outlineColor), await seekAccent());
+        await assertInsetFocus(upscaling, await seekAccent());
+        const profile = tools.getByLabel('Playback preset');
+        await profile.focus();
+        await assertInsetFocus(profile, await seekAccent());
 
         await page.setViewportSize({width:390,height:590});
         await page.evaluate(() => { document.documentElement.style.zoom = '1.25'; });

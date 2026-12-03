@@ -4,6 +4,10 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.2.8
+
+- Keyboard focus rings fit inside rounded controls in Playback Tools, the update panel, and Library. The first and last options in shared dropdown menus follow the menu’s corners, and the Library’s multi-selection highlight fits inside the poster.
+
 ## What's new in 5.2.7
 
 - Choose **Anime**, **Live Action**, **Global**, or **Default** in **Playback Tools**, then click **Apply preset** to change the current video. Existing Anime, Live Action, and Global presets carry over when you update.

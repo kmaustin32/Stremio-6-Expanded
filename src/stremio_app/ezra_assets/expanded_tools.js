@@ -560,7 +560,8 @@
             }
             .expanded-tools :is(button, select, input, textarea):focus-visible, button.expanded-playback-button:focus-visible {
                 outline: 2px solid var(--expanded-accent);
-                outline-offset: 2px;
+                /* The hosted UI clips overflow on containers around these controls. */
+                outline-offset: -2px;
             }
             .expanded-tools button:disabled, .expanded-tools select:disabled { opacity: .55; cursor: default; }
             button.expanded-playback-button {
@@ -578,6 +579,7 @@
             button.expanded-playback-button:hover {
                 background-color: transparent;
                 outline: var(--focus-outline-size, 2px) solid var(--expanded-accent);
+                outline-offset: calc(-1 * var(--focus-outline-size, 2px));
             }
             .expanded-playback-dialog {
                 box-sizing: border-box;

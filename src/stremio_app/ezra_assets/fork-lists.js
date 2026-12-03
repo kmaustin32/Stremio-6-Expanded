@@ -1040,7 +1040,7 @@
             font:inherit;white-space:nowrap;cursor:pointer;
         }
         .fork-list-toolbar-actions button:disabled,.fork-list-dialog button:disabled {opacity:.5;cursor:default}
-        .fork-list-toolbar-actions button:focus-visible,.fork-list-dialog :focus-visible {outline:2px solid #aaaaf0;outline-offset:2px}
+        .fork-list-toolbar-actions button:focus-visible,.fork-list-dialog :focus-visible {outline:2px solid #aaaaf0;outline-offset:-2px}
         .fork-list-dialog {width:min(28rem,calc(100vw - 2rem));max-height:calc(100vh - 2rem);overflow:auto;
             margin:auto;padding:1.25rem;border:1px solid #7272c2;border-radius:.75rem;
             color:var(--primary-foreground-color,#fff);background:var(--modal-background-color,#222635)}
@@ -1057,7 +1057,14 @@
         .fork-list-notice {padding:1rem 1.5rem;color:var(--primary-foreground-color,#fff)}
         #fork-list-compatibility {position:fixed;bottom:1rem;left:1rem;right:1rem;z-index:20;padding:.75rem 1rem;
             border:1px solid #e6ae60;border-radius:.75rem;background:#222635;color:#fff}
-        [data-fork-list-selected] [class*="poster-container-"] {outline:3px solid #aaaaf0;outline-offset:2px}
+        [data-fork-list-selected] [class*="poster-container-"] {outline:3px solid #aaaaf0;outline-offset:-3px}
+        /* The first and last focus rings should follow the shared menu's corners. */
+        [class^="multiselect-menu-"] > [class^="dropdown-"] > [role="option"]:first-child:focus-visible {
+            border-start-start-radius:inherit;border-start-end-radius:inherit
+        }
+        [class^="multiselect-menu-"] > [class^="dropdown-"] > [role="option"]:last-child:focus-visible {
+            border-end-start-radius:inherit;border-end-end-radius:inherit
+        }
         [data-fork-home-lists] {overflow:visible}
         [data-fork-library-toolbar] {flex-wrap:wrap;gap:.65rem}
         [class*="library-container-"] [class*="library-content-"] [data-fork-library-toolbar][class] > [class*="select-input-container-"] {

@@ -91,8 +91,7 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - Choose **Anime**, **Live Action**, **Global**, or **Default** in Playback Tools, then click **Apply preset** to change the current video. Per-title presets have been retired.
-          - Applying **Default** turns off upscaling and ambient blur and sets Enhancement to 0% for the current video. Your saved category and Global presets carry over when you update.
+          - Fixed clipped focus rings in Playback Tools, the update panel, and Library. Shared dropdown menus and multi-selected posters now show highlights that follow their rounded edges.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

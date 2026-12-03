@@ -426,6 +426,7 @@ async function waitInView(locator, message) {
         await page.evaluate(() => {
             localStorage.setItem('stremio-expanded-click-to-pause', 'off');
             localStorage.setItem('stremio-expanded-playback-default-v1', JSON.stringify({shader:0,sharpening:20,blur:false}));
+            localStorage.setItem('stremio-expanded-playback-title-v1:series:kitsu:2', JSON.stringify({shader:7,sharpening:150,blur:true}));
             localStorage.setItem('stremio-fork-anime-imdb-index-v1', JSON.stringify({fetchedAt:Date.now(),ids:['tt99999999']}));
         });
         await observeSurface();
@@ -439,27 +440,30 @@ async function waitInView(locator, message) {
         await tools.waitFor();
         assert.equal(await tools.getByRole('button',{name:'Click video to pause'}).count(), 0);
         const scope = tools.getByLabel('Playback preset');
+        const applyPreset = tools.getByRole('button',{name:'Apply preset',exact:true});
+        const saveCurrent = tools.getByRole('button',{name:'Save current preset'});
+        const clearPreset = tools.getByRole('button',{name:'Clear preset'});
         const savePreset = async () => {
-            await tools.getByRole('button',{name:'Save current preset'}).click();
+            await saveCurrent.click();
             await tools.getByText('Preset saved for future playback.').waitFor();
         };
-        const [titleKey, animeKey, liveKey, globalKey] = await scope.locator('option').evaluateAll(options =>
-            options.map(option => option.value));
-        assert.equal(await scope.inputValue(), titleKey);
-        await upscaling.selectOption('7');
-        await tools.getByRole('button',{name:'Ambient Blur: Off'}).click();
-        await tools.getByRole('button',{name:'Ambient Blur: On'}).waitFor();
-        await sharpening.focus();
-        await page.keyboard.press('End');
-        await page.waitForFunction(() => window.playerCalls.includes('sharpen-150'));
-        await savePreset();
-        assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)), titleKey),
-            {shader:7,sharpening:150,blur:true});
+        const options = await scope.locator('option').evaluateAll(options =>
+            options.map(option => [option.text, option.value]));
+        const [defaultKey, animeKey, liveKey, globalKey] = options.map(([, value]) => value);
+        assert.deepEqual(options.map(([label]) => label), ['Default','Anime','Live Action','Global']);
+        assert.equal(await scope.inputValue(), defaultKey);
+        assert.equal(await applyPreset.isDisabled(), true, 'Wait until this media has started');
+        assert.equal(await saveCurrent.isDisabled(), true, 'Default cannot be overwritten');
+        assert.equal(await clearPreset.isDisabled(), true, 'Default cannot be deleted');
         await scope.selectOption(animeKey);
         await upscaling.selectOption('1');
+        await tools.getByRole('button',{name:'Ambient Blur: Off'}).click();
+        await tools.getByRole('button',{name:'Ambient Blur: On'}).waitFor();
         await sharpening.fill('75');
         await page.waitForFunction(() => window.playerCalls.includes('sharpen-75'));
         await savePreset();
+        assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)), animeKey),
+            {shader:1,sharpening:75,blur:true});
         await scope.selectOption(liveKey);
         await upscaling.selectOption('0');
         await tools.getByRole('button',{name:'Ambient Blur: On'}).click();
@@ -487,32 +491,48 @@ async function waitInView(locator, message) {
             assert.equal(await upscaling.inputValue(), String(expected[0]));
             assert.equal(await sharpening.inputValue(), String(expected[1]));
         };
-        await applyMedia(1, [7,150,1]);
+        await applyMedia(1, [1,75,1]);
         const waitLivePreset = async (mode, level, enabled) => {
             await page.waitForFunction(({mode, level}) =>
                 document.querySelector('#expanded-playback-upscaling')?.value === String(mode) &&
                 document.querySelector('#expanded-playback-sharpening')?.value === String(level), {mode, level});
             await tools.getByRole('button',{name:'Ambient Blur: ' + (enabled ? 'On' : 'Off')}).waitFor();
         };
-        await scope.selectOption(liveKey);
+        const stagePreset = async (key, previous) => {
+            const commands = await page.evaluate(() => window.playerCalls);
+            await scope.selectOption(key);
+            assert.deepEqual(await page.evaluate(() => window.playerCalls), commands,
+                'Choosing a preset must not send a player command');
+            await waitLivePreset(...previous);
+        };
+        await stagePreset(liveKey, [1,75,true]);
+        await applyPreset.click();
         await waitLivePreset(0, 30, false);
-        await scope.selectOption(animeKey);
+        await stagePreset(globalKey, [0,30,false]);
+        await applyPreset.click();
+        await waitLivePreset(0, 20, false);
+        await stagePreset(animeKey, [0,20,false]);
+        await applyPreset.click();
         await waitLivePreset(1, 75, true);
         await sharpening.fill('45');
         await page.waitForFunction(() => window.playerCalls.includes('sharpen-45'));
-        await tools.getByRole('button',{name:'Apply preset',exact:true}).click();
+        await applyPreset.click();
         await waitLivePreset(1, 75, true);
-        await scope.selectOption(titleKey);
-        await waitLivePreset(7, 150, true);
+        await tools.getByRole('button',{name:'Detect Black Bars'}).click();
+        const restoreFrame = tools.getByRole('button',{name:'Restore Frame'});
+        await restoreFrame.waitFor();
+        await stagePreset(defaultKey, [1,75,true]);
+        assert.equal(await saveCurrent.isDisabled(), true);
+        assert.equal(await clearPreset.isDisabled(), true);
+        await applyPreset.click();
+        await waitLivePreset(0, 0, false);
+        await restoreFrame.waitFor();
         assert.deepEqual((await page.evaluate(() => window.playerCalls)).filter(action => action.startsWith('apply-preset-')),
-            ['apply-preset-1-0-30-0','apply-preset-1-1-75-1','apply-preset-1-1-75-1','apply-preset-1-7-150-1']);
+            ['apply-preset-1-0-30-0','apply-preset-1-0-20-0','apply-preset-1-1-75-1','apply-preset-1-1-75-1','apply-preset-1-0-0-0']);
         await page.evaluate(() => window.fixtureVideoReady(true, 1));
         assert.equal((await page.evaluate(() => window.playerCalls)).filter(action => action.startsWith('media-preset-')).length, 1);
         await navigatePlayer(playerPath('kitsu:2','kitsu:2:2','https://expanded-fixture.test/another-source.json'));
-        await applyMedia(2, [7,150,1]);
-        await tools.getByRole('button',{name:'Clear preset'}).click();
-        await tools.getByText('Saved preset cleared.').waitFor();
-        assert.equal(await page.evaluate(key => localStorage.getItem(key), titleKey), null);
+        await applyMedia(2, [1,75,1]);
         await navigatePlayer(playerPath('kitsu:2','kitsu:2:3'));
         await applyMedia(3, [1,75,1]);
         await navigatePlayer(playerPath('tt1234567','tt1234567:1:1'));
@@ -520,10 +540,11 @@ async function waitInView(locator, message) {
         const barePath = '#/player/' + encodeURIComponent(stream);
         await navigatePlayer(barePath);
         await applyMedia(5, [0,20,0]);
-        assert.equal(await scope.inputValue(), globalKey);
-        assert.equal(await scope.locator('option').count(), 3, 'A bare stream has no title scope');
-        await tools.getByRole('button',{name:'Clear preset'}).click();
+        assert.equal(await scope.locator('option').count(), 4);
+        await stagePreset(globalKey, [0,20,false]);
+        await clearPreset.click();
         await tools.getByText('Saved preset cleared.').waitFor();
+        await waitLivePreset(0, 20, false);
         await page.evaluate(() => {
             window.fixtureVideoReady(false, 6);
             window.fixtureVideoReady(true, 5);
@@ -532,7 +553,9 @@ async function waitInView(locator, message) {
         await tools.getByRole('button',{name:'Ambient Blur: Off'}).waitFor();
         await page.waitForFunction(() => document.querySelector('#expanded-playback-sharpening')?.value === '0');
         assert.equal((await page.evaluate(() => window.playerCalls)).filter(action => action.startsWith('media-preset-')).length, 5);
-        assert.equal(await tools.getByRole('button',{name:'Apply preset',exact:true}).isDisabled(), true);
+        assert.equal(await applyPreset.isDisabled(), true, 'An unsaved Global preset cannot be applied');
+        await stagePreset(defaultKey, [0,0,false]);
+        assert.equal(await applyPreset.isEnabled(), true, 'Default remains available without a saved Global preset');
         await navigatePlayer(playerPath('kitsu:3','kitsu:3:1'));
         await page.evaluate(() => {
             const lists = window.__stremioForkLists;
@@ -546,16 +569,17 @@ async function waitInView(locator, message) {
         await page.keyboard.press('Alt+x');
         await tools.waitFor();
         await tools.getByRole('button',{name:'Ambient Blur: Off'}).waitFor();
-        await scope.selectOption(liveKey);
+        await stagePreset(liveKey, [0,0,false]);
+        await applyPreset.click();
         await waitLivePreset(0, 30, false);
         await page.evaluate(async () => {
             window.finishCategoryLookup();
             await new Promise(requestAnimationFrame);
         });
         assert.ok(!(await page.evaluate(() => window.playerCalls)).some(action => action.startsWith('media-preset-7-')),
-            'A delayed category lookup cannot override the selected preset');
+            'A delayed category lookup cannot override an explicitly applied preset');
         assert.deepEqual(errors, []);
-        console.log('PASS: updater, playback tools, native click, title and category presets, themes and report copy.');
+        console.log('PASS: updater, playback tools, native click, category presets, explicit apply and reset, themes and report copy.');
     } finally {
         await browser.close();
     }

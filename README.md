@@ -4,18 +4,18 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.2.7
+
+- Choose **Anime**, **Live Action**, **Global**, or **Default** in **Playback Tools**, then click **Apply preset** to change the current video. Existing Anime, Live Action, and Global presets carry over when you update.
+- Applying **Default** turns off upscaling and ambient blur and sets Enhancement to 0% for the current video. Black-bar cropping has its own **Restore Frame** control. At the start of a new video, the app still uses the matching category preset or falls back to Global.
+
 ## What's new in 5.2.6
 
 - **Space** pauses or resumes playback even when the **Playback Tools** button has focus. **Alt+X** still toggles the panel, and **Enter** opens it when its button has focus.
 
-## What's new in 5.2.5
-
-- Selecting a saved preset in **Playback Tools** immediately applies its upscaler, Enhancement level, and ambient blur to the video already playing. Use **Apply preset** to restore the saved settings after a temporary adjustment.
-
 ## What's new in 5.2.4
 
 - A single click on the video pauses or resumes. **J** and **L** seek ten seconds, and **K** also pauses or resumes.
-- **Playback Tools → Playback preset** saves the current upscaler, Enhancement level, and ambient blur for a title, for Anime or Live Action, or as a global default. When playback starts, **This title** takes priority, followed by the Library category default and **Global default**. Black-bar crops are set per video.
 - Library rating and release-date sorts reuse recent metadata across launches. The hosted artwork tests now cover Stremio's updated episode views.
 
 ## What's new in 5.2.2

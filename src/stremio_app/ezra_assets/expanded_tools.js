@@ -6,7 +6,7 @@
     const updateCommand = 'expanded-updates';
     const playerCommand = 'ezra-playback';
     const channelKey = 'stremio-expanded-update-channel';
-    const defaultPresetKey = 'stremio-expanded-playback-default-v1';
+    const globalPresetKey = 'stremio-expanded-playback-default-v1';
     const animePresetKey = 'stremio-expanded-playback-anime-v1';
     const liveActionPresetKey = 'stremio-expanded-playback-live-action-v1';
     const presetNames = ['Off', 'Anime4K Mode A (HQ)', 'Anime4K Mode B (HQ)', 'Anime4K Mode C (HQ)',
@@ -51,16 +51,14 @@
         try {
             const id = decodeURIComponent(encodedId);
             if (!/^[\w.:-]{1,256}$/.test(id)) return null;
-            return {type, id, key: 'stremio-expanded-playback-title-v1:' + type + ':' + id};
+            return {type, id};
         } catch {return null;}
     }
 
     async function presetForPlayer(path) {
         const title = playerTitle(path);
-        const global = readPreset(defaultPresetKey);
+        const global = readPreset(globalPresetKey);
         if (!title) return global;
-        const own = readPreset(title.key);
-        if (own) return own;
         const anime = readPreset(animePresetKey), liveAction = readPreset(liveActionPresetKey);
         if (!anime && !liveAction) return global;
         try {
@@ -305,21 +303,20 @@
             }
             renderMessage();
         });
-        const titleKey = playerTitle(popup.playerPath)?.key;
         const scope = element('select');
         scope.id = 'expanded-playback-preset-scope';
-        if (titleKey) scope.append(new Option('This title', titleKey));
-        scope.append(new Option('Anime default', animePresetKey), new Option('Live Action default', liveActionPresetKey),
-            new Option('Global default', defaultPresetKey));
-        scope.value = titleKey ?? defaultPresetKey;
+        scope.append(new Option('Default', 'default'), new Option('Anime', animePresetKey),
+            new Option('Live Action', liveActionPresetKey), new Option('Global', globalPresetKey));
         const presetLabel = element('label', 'Playback preset');
         presetLabel.htmlFor = scope.id;
         const presetSummary = element('span');
-        let videoReady = false;
-        const canApplyPreset = preset => preset && videoReady && playerLoad?.ready &&
+        let videoStatus;
+        const selectedPreset = () => scope.value === 'default'
+            ? {shader:0, sharpening:0, blur:false} : readPreset(scope.value);
+        const canApplyPreset = preset => preset && videoStatus?.ready && playerLoad?.ready &&
             playerLoad.path === popup.playerPath && location.hash.split('?')[0] === popup.playerPath;
         function applySelectedPreset() {
-            const preset = readPreset(scope.value);
+            const preset = selectedPreset();
             if (!canApplyPreset(preset)) return;
             applySharpening();
             playerLoad.manualPreset = true;
@@ -337,9 +334,9 @@
             feedback = '';
             showSavedPreset();
             renderMessage();
-            applySelectedPreset();
         });
         function savePreset(preset) {
+            if (scope.value === 'default') return;
             try {
                 if (preset) localStorage.setItem(scope.value, JSON.stringify(preset));
                 else localStorage.removeItem(scope.value);
@@ -350,23 +347,27 @@
             }
             renderMessage();
         }
+        function updatePresetButtons(preset = selectedPreset()) {
+            const isDefault = scope.value === 'default';
+            applySaved.disabled = !canApplyPreset(preset);
+            saveDefault.disabled = isDefault || !videoStatus?.ready || videoStatus.shader < 0;
+            clearDefault.disabled = isDefault || !preset;
+        }
         function showSavedPreset() {
-            const preset = readPreset(scope.value);
+            const preset = selectedPreset();
             presetSummary.textContent = preset
                 ? presetNames[preset.shader] + ' / ' + preset.sharpening + '% / Blur ' + (preset.blur ? 'On' : 'Off')
                 : 'No preset saved';
-            clearDefault.disabled = !preset;
-            applySaved.disabled = !canApplyPreset(preset);
+            updatePresetButtons(preset);
         }
         showSavedPreset();
         const show = status => {
-            videoReady = status.ready;
-            applySaved.disabled = !canApplyPreset(readPreset(scope.value));
+            videoStatus = status;
+            updatePresetButtons();
             blur.disabled = shader.disabled = copy.disabled = !status.ready;
             crop.disabled = !status.ready || status.crop === 'detecting';
             sharpening.disabled = !status.ready || !status.sharpeningAvailable;
             sharpening.title = status.ready && !status.sharpeningAvailable ? 'Enhancement requires GPU Next.' : '';
-            saveDefault.disabled = !status.ready || status.shader < 0;
             if (sharpenFrame === undefined && !sharpening.matches(':active')) {
                 const value = String(status.sharpening ?? 0);
                 if (sharpening.value !== value) {

@@ -91,7 +91,8 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - **Space pauses or resumes playback** even when the Playback Tools button has focus. Use **Alt+X** to open or close Playback Tools, or press **Enter** when its button has focus.
+          - Choose **Anime**, **Live Action**, **Global**, or **Default** in Playback Tools, then click **Apply preset** to change the current video. Per-title presets have been retired.
+          - Applying **Default** turns off upscaling and ambient blur and sets Enhancement to 0% for the current video. Your saved category and Global presets carry over when you update.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

@@ -460,8 +460,20 @@ mod tests {
             mpv.get_property::<String>("glsl-shader-opts").unwrap(),
             "other/strength=5"
         );
-        playback.apply_preset(&mpv, "1-0-0").unwrap();
+        playback.apply_preset(&mpv, "1-0-1").unwrap();
         assert_eq!(playback.shader(&Playback::active_shaders(&mpv)).0, 1);
+        playback.set_sharpening(&mpv, 75).unwrap();
+        assert!(playback.is_sharpening_active(&Playback::active_shaders(&mpv)));
+        playback.apply_preset(&mpv, "0-0-0").unwrap();
+        assert!(Playback::active_shaders(&mpv).is_empty());
+        assert_eq!(
+            mpv.get_property::<String>("glsl-shader-opts").unwrap(),
+            "other/strength=5"
+        );
+        assert_eq!(
+            mpv.get_property::<String>("border-background").unwrap(),
+            "color"
+        );
         playback.restore_preset_baseline(&mpv).unwrap();
         assert_eq!(Playback::active_shaders(&mpv), original_shaders);
     }

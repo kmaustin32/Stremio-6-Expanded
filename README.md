@@ -4,6 +4,10 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.2.6
+
+- **Space** pauses or resumes playback even when the **Playback Tools** button has focus. **Alt+X** still toggles the panel, and **Enter** opens it when its button has focus.
+
 ## What's new in 5.2.5
 
 - Selecting a saved preset in **Playback Tools** immediately applies its upscaler, Enhancement level, and ambient blur to the video already playing. Use **Apply preset** to restore the saved settings after a temporary adjustment.
@@ -45,6 +49,7 @@ Open **Playback Tools** above the seek bar for ambient border blur, black-bar de
 | Shortcut | Action |
 | --- | --- |
 | **Alt+X** | Open or close Playback Tools |
+| **Space** | Pause or resume playback |
 | **J / K / L** | Go back 10 seconds, pause or resume, or go forward 10 seconds |
 | **Ctrl+B** | Toggle ambient border blur |
 | **Ctrl+Shift+C** | Detect baked-in black bars for the current video. Press again to restore the full frame. |

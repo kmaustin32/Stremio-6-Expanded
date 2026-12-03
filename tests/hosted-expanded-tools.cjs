@@ -392,6 +392,29 @@ async function waitInView(locator, message) {
         await page.keyboard.press('l');
         assert.deepEqual(await page.evaluate(() => window.playerCalls),
             ['seek-back-10','toggle-pause','seek-forward-10']);
+        const pauseCount = () => page.evaluate(() => window.playerCalls.filter(call => call === 'toggle-pause').length);
+        await toolsButton.focus();
+        await page.keyboard.down('Space');
+        await page.keyboard.down('Space');
+        await page.keyboard.up('Space');
+        assert.equal(await tools.count(), 0, 'Space on the focused Playback Tools button must not open it');
+        assert.equal(await pauseCount(), 2, 'Holding Space toggles pause only once');
+        await toolsButton.press('Enter');
+        await tools.waitFor();
+        const blurControl = tools.getByRole('button',{name:'Ambient Blur: Off'});
+        await blurControl.focus();
+        await page.keyboard.press('Space');
+        await blurControl.waitFor();
+        assert.equal(await pauseCount(), 3, 'Space still toggles pause when Playback Tools is open');
+        await sharpening.focus();
+        await page.keyboard.press('Space');
+        assert.equal(await pauseCount(), 4, 'Space still toggles pause when the Enhancement slider has focus');
+        await page.keyboard.press('Escape');
+        await tools.waitFor({state:'detached'});
+        assert.equal(await toolsButton.evaluate(button => button === document.activeElement), true);
+        await page.keyboard.press('Space');
+        assert.equal(await pauseCount(), 5, 'Space toggles pause after the dialog returns focus to its button');
+        assert.equal(await tools.count(), 0);
         const videoSurface = page.locator('[class*="player-container-"] > [class*="video-container-"]').first();
         const observeSurface = () => videoSurface.evaluate(surface => {
             window.fixtureSurfaceEvents = [];

@@ -232,17 +232,24 @@ test('only the requested playback shortcuts reach the player', () => {
     key('KeyF',{shiftKey:true});
     key('Digit7',{repeat:true});
     key('KeyB',{target:{closest:()=>true}});
-    for (const code of ['KeyJ','KeyK','KeyL']) key(code,{ctrlKey:false});
+    for (const code of ['KeyJ','KeyK','KeyL','Space']) key(code,{ctrlKey:false});
+    key('Space',{ctrlKey:false,repeat:true});
+    key('Space',{ctrlKey:false,shiftKey:true});
+    key('Space',{ctrlKey:false,isComposing:true});
+    key('Space',{ctrlKey:false,target:{closest:()=>({matches:()=>false})}});
     key('KeyK',{ctrlKey:false,repeat:true});
     key('KeyK',{ctrlKey:false,shiftKey:true});
     key('KeyL',{ctrlKey:false,target:{closest:()=>true}});
     modal = true;
     key('KeyJ',{ctrlKey:false});
+    key('Space',{ctrlKey:false});
     modal = false;
     location.hash='#/library';
     key('KeyB');
     key('KeyL',{ctrlKey:false});
+    key('Space',{ctrlKey:false});
     assert.deepEqual(sent, ['blur','detect','shader-1','shader-2','shader-3','shader-4',
-        'shader-5','shader-6','shader-7','clear','seek-back-10','toggle-pause','seek-forward-10']
+        'shader-5','shader-6','shader-7','clear','seek-back-10','toggle-pause','seek-forward-10',
+        'toggle-pause','toggle-pause']
         .map(action => ['ezra-playback',action]));
 });

@@ -4,6 +4,10 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.2.9
+
+- Updated the bundled Stremio streaming server to **4.23.0** and merged the latest official Windows shell maintenance changes. Expanded continues to use its own installer and update channel.
+
 ## What's new in 5.2.8
 
 - Keyboard focus rings fit inside rounded controls in Playback Tools, the update panel, and Library. The first and last options in shared dropdown menus follow the menu’s corners, and the Library’s multi-selection highlight fits inside the poster.

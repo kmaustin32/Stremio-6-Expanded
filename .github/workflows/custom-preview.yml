@@ -91,7 +91,7 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - Fixed clipped focus rings in Playback Tools, the update panel, and Library. Shared dropdown menus and multi-selected posters now show highlights that follow their rounded edges.
+          - Updated the bundled Stremio streaming server to **4.23.0** and merged the latest official Windows shell maintenance changes. Expanded continues to use its own installer and update channel.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

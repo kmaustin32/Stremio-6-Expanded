@@ -64,6 +64,16 @@ async function assertInsetFocus(control, accent) {
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
         await page.route('https://expanded-fixture.test/**', route => route.fulfill({status:404,body:'synthetic fixture'}));
+        const catalogCalls = [];
+        await page.route(/^https:\/\/v3-cinemeta\.strem\.io\/meta\/series\/(tt1234567|tt88888888|tt99999999)\.json$/, route => {
+            const id = /tt\d+/.exec(route.request().url())[0];
+            catalogCalls.push(id);
+            const meta = id === 'tt88888888' ? {id, genres:['Animation', 'Action'], country:'Japan'} :
+                {id, genres:['Drama'], country:'United States'};
+            return route.fulfill({headers:{'Access-Control-Allow-Origin':'*'}, json:{meta}});
+        });
+        await page.route('https://raw.githubusercontent.com/Fribb/anime-lists/master/indices/imdb_index.json',
+            route => route.fulfill({status:503, headers:{'Access-Control-Allow-Origin':'*'}}));
         await page.addInitScript({content:
             'window.fixtureExpandedVersion = ' + JSON.stringify(version) + ';\n' +
             'window.fixtureBetaUpdate = ' + JSON.stringify(betaUpdate) + ';\n' + String.raw`
@@ -502,9 +512,9 @@ async function assertInsetFocus(control, accent) {
             await tools.waitFor({state:'detached'});
             await toolsButton.waitFor();
         };
-        const applyMedia = async (load, expected) => {
+        const applyMedia = async (load, expected, alreadyLoading = false) => {
             const action = 'media-preset-' + load + '-' + expected.join('-');
-            await page.evaluate(load => window.fixtureVideoReady(false, load), load);
+            if (!alreadyLoading) await page.evaluate(load => window.fixtureVideoReady(false, load), load);
             assert.ok(!(await page.evaluate(() => window.playerCalls)).includes(action), 'Wait until this media is ready');
             await page.evaluate(load => window.fixtureVideoReady(true, load), load);
             await page.waitForFunction(action => window.playerCalls.includes(action), action);
@@ -543,22 +553,25 @@ async function assertInsetFocus(control, accent) {
         await tools.getByRole('button',{name:'Detect Black Bars'}).click();
         const restoreFrame = tools.getByRole('button',{name:'Restore Frame'});
         await restoreFrame.waitFor();
-        await stagePreset(defaultKey, [1,75,true]);
+        await tools.getByRole('button',{name:'Ambient Blur: On'}).click();
+        await waitLivePreset(1, 75, false);
+        await stagePreset(defaultKey, [1,75,false]);
         assert.equal(await saveCurrent.isDisabled(), true);
         assert.equal(await clearPreset.isDisabled(), true);
         await applyPreset.click();
-        await waitLivePreset(0, 0, false);
+        await waitLivePreset(0, 0, true);
         await restoreFrame.waitFor();
         assert.deepEqual((await page.evaluate(() => window.playerCalls)).filter(action => action.startsWith('apply-preset-')),
-            ['apply-preset-1-0-30-0','apply-preset-1-0-20-0','apply-preset-1-1-75-1','apply-preset-1-1-75-1','apply-preset-1-0-0-0']);
+            ['apply-preset-1-0-30-0','apply-preset-1-0-20-0','apply-preset-1-1-75-1','apply-preset-1-1-75-1','apply-preset-1-0-0-1']);
         await page.evaluate(() => window.fixtureVideoReady(true, 1));
         assert.equal((await page.evaluate(() => window.playerCalls)).filter(action => action.startsWith('media-preset-')).length, 1);
         await navigatePlayer(playerPath('kitsu:2','kitsu:2:2','https://expanded-fixture.test/another-source.json'));
         await applyMedia(2, [1,75,1]);
         await navigatePlayer(playerPath('kitsu:2','kitsu:2:3'));
         await applyMedia(3, [1,75,1]);
+        await page.evaluate(() => window.fixtureVideoReady(false, 4));
         await navigatePlayer(playerPath('tt1234567','tt1234567:1:1'));
-        await applyMedia(4, [0,30,0]);
+        await applyMedia(4, [0,30,0], true);
         const barePath = '#/player/' + encodeURIComponent(stream);
         await navigatePlayer(barePath);
         await applyMedia(5, [0,20,0]);
@@ -600,6 +613,20 @@ async function assertInsetFocus(control, accent) {
         });
         assert.ok(!(await page.evaluate(() => window.playerCalls)).some(action => action.startsWith('media-preset-7-')),
             'A delayed category lookup cannot override an explicitly applied preset');
+        await navigatePlayer(playerPath('tt99999999','tt99999999:1:1'));
+        await applyMedia(8, [1,75,1]);
+        assert.ok(!catalogCalls.includes('tt99999999'), 'A known anime uses the index without a title lookup');
+        await navigatePlayer(playerPath('tt88888888','tt88888888:1:1'));
+        await applyMedia(9, [1,75,1]);
+        await navigatePlayer(playerPath('tt88888888','tt88888888:1:2'));
+        await applyMedia(10, [1,75,1]);
+        assert.equal(catalogCalls.filter(id => id === 'tt88888888').length, 1, 'Episodes share a catalog classification');
+        await page.evaluate(() => localStorage.removeItem('stremio-fork-anime-imdb-index-v1'));
+        await page.reload();
+        await toolsButton.waitFor();
+        await applyMedia(1, [1,75,1]);
+        await navigatePlayer(playerPath('tt1234567','tt1234567:1:2'));
+        await applyMedia(2, [0,30,0]);
         assert.deepEqual(errors, []);
         console.log('PASS: updater, playback tools, native click, category presets, explicit apply and reset, themes and report copy.');
     } finally {

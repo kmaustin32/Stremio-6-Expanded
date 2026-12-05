@@ -9,6 +9,7 @@
     const globalPresetKey = 'stremio-expanded-playback-default-v1';
     const animePresetKey = 'stremio-expanded-playback-anime-v1';
     const liveActionPresetKey = 'stremio-expanded-playback-live-action-v1';
+    const defaultPreset = {shader:0, sharpening:0, blur:true};
     const presetNames = ['Off', 'Anime4K Mode A (HQ)', 'Anime4K Mode B (HQ)', 'Anime4K Mode C (HQ)',
         'Anime4K Mode A+A (HQ)', 'Anime4K Mode B+B (HQ)', 'Anime4K Mode C+A (HQ)', 'FSR'];
     const pending = new Map();
@@ -75,7 +76,12 @@
         if (ready === false && (!playerLoad || loadId > playerLoad.id))
             playerLoad = {id:loadId, path, preset:activePlayer() ? presetForPlayer(path) : null};
         const load = playerLoad;
-        if (ready !== true || !activePlayer() || load?.id !== loadId || load.path !== path || load.ready) return;
+        if (ready !== true || !activePlayer() || load?.id !== loadId || load.ready) return;
+        // Native loading can start just before the hosted player updates its route.
+        if (load.path !== path) {
+            load.path = path;
+            load.preset = presetForPlayer(path);
+        }
         load.ready = true;
         const preset = await load.preset;
         if (!preset || load.manualPreset || playerLoad !== load || location.hash.split('?')[0] !== path) return;
@@ -312,7 +318,7 @@
         const presetSummary = element('span');
         let videoStatus;
         const selectedPreset = () => scope.value === 'default'
-            ? {shader:0, sharpening:0, blur:false} : readPreset(scope.value);
+            ? defaultPreset : readPreset(scope.value);
         const canApplyPreset = preset => preset && videoStatus?.ready && playerLoad?.ready &&
             playerLoad.path === popup.playerPath && location.hash.split('?')[0] === popup.playerPath;
         function applySelectedPreset() {

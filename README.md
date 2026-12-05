@@ -4,6 +4,11 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.2.10
+
+- Playback automatically applies the saved **Anime** or **Live Action** preset when a show starts. The app uses the anime index and public catalog metadata, including for titles outside your Library. **Global** is the fallback when the matching preset is unavailable.
+- Applying **Default** turns on ambient border blur, turns off upscaling, and sets Enhancement to 0% for the current video.
+
 ## What's new in 5.2.9
 
 - Updated the bundled Stremio streaming server to **4.23.0** and merged the latest official Windows shell maintenance changes. Expanded continues to use its own installer and update channel.
@@ -15,7 +20,7 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 ## What's new in 5.2.7
 
 - Choose **Anime**, **Live Action**, **Global**, or **Default** in **Playback Tools**, then click **Apply preset** to change the current video. Existing Anime, Live Action, and Global presets carry over when you update.
-- Applying **Default** turns off upscaling and ambient blur and sets Enhancement to 0% for the current video. Black-bar cropping has its own **Restore Frame** control. At the start of a new video, the app still uses the matching category preset or falls back to Global.
+- Black-bar cropping has its own **Restore Frame** control.
 
 ## What's new in 5.2.6
 

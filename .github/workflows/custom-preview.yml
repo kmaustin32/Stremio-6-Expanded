@@ -91,7 +91,8 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - Updated the bundled Stremio streaming server to **4.23.0** and merged the latest official Windows shell maintenance changes. Expanded continues to use its own installer and update channel.
+          - Playback automatically applies your saved **Anime** or **Live Action** preset when a show starts. Catalog metadata backs up the anime index, and **Global** remains the fallback.
+          - Applying **Default** now enables ambient border blur, turns off upscaling, and sets Enhancement to 0%.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

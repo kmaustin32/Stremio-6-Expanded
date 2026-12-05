@@ -388,6 +388,36 @@
             .finally(() => {indexRequest = null;});
     }
 
+    const playbackCategories = new Map();
+    async function catalogPlaybackCategory(id, type) {
+        const url = titleMetadataUrl({_id:id, type});
+        if (!url) return null;
+        const cached = playbackCategories.get(url);
+        if (cached?.expires > Date.now()) return cached.request;
+        if (playbackCategories.size >= 64) playbackCategories.delete(playbackCategories.keys().next().value);
+        const entry = {expires:Date.now() + 120000};
+        entry.request = (async () => {
+            try {
+                const response = await fetch(url, {credentials:'omit', referrerPolicy:'no-referrer',
+                    signal:AbortSignal.timeout(3500)});
+                if (!response.ok) return null;
+                const {meta} = await response.json();
+                if (meta?.id !== id || !Array.isArray(meta.genres)) return null;
+                const genres = meta.genres.filter(genre => typeof genre === 'string' && genre.trim())
+                    .map(genre => genre.trim().toLowerCase());
+                if (!genres.length) return null;
+                const animated = genres.includes('animation');
+                const japanese = typeof meta.country === 'string' && /\bJapan\b/i.test(meta.country);
+                const category = genres.includes('anime') || (animated && japanese) ? 'anime' :
+                    animated ? null : 'live-action';
+                if (category) entry.expires = Date.now() + indexLifetime;
+                return category;
+            } catch {return null;}
+        })();
+        playbackCategories.set(url, entry);
+        return entry.request;
+    }
+
     function useLocalData(React, fixedUid) {
         const [snapshot, setSnapshot] = React.useState(null);
         React.useEffect(() => {
@@ -927,25 +957,29 @@
     window.addEventListener('pagehide', () => titleLookup?.flush());
     window.__stremioForkLists = {
         async playbackCategory(id, type) {
+            const useIndex = type !== 'anime' && /^tt\d+$/.test(id);
+            if (useIndex) refreshAnimeIndex();
             const uid = accountId(parse(localStorage.getItem('profile')));
             if (uid) {
                 const entry = loadLists(uid);
                 await entry.ready;
                 if (accountId(parse(localStorage.getItem('profile'))) !== uid) return null;
                 if (entry.record) {
-                    const lists = decodeLists(entry.record);
-                    const manual = defaults.find(({id: category}) =>
-                        lists.find(list => list.id === category)?.items.includes(id));
-                    if (manual) return manual.id;
+                    try {
+                        const lists = decodeLists(entry.record);
+                        const manual = defaults.find(({id: category}) =>
+                            lists.find(list => list.id === category)?.items.includes(id));
+                        if (manual) return manual.id;
+                    } catch { /* Classify automatically if the stored lists are unreadable. */ }
                 }
             }
-            if (automaticCategory({_id:id, type}, animeIndex) === 'anime') return 'anime';
-            if (/^tt\d+$/.test(id)) {
-                refreshAnimeIndex();
-                if (!animeIndex) await indexRequest;
-                if (!animeIndex) return null;
-            }
-            return automaticCategory({_id:id, type}, animeIndex);
+            const item = {_id:id, type};
+            const automatic = automaticCategory(item, animeIndex);
+            if (!useIndex || automatic === 'anime') return automatic;
+            const catalog = await catalogPlaybackCategory(id, type);
+            if (!catalog && !animeIndex) await indexRequest;
+            if (animeIndex?.has(id)) return 'anime';
+            return catalog ?? (animeIndex ? 'live-action' : null);
         },
         async exportLists() {
             const uid = accountId(parse(localStorage.getItem('profile')));

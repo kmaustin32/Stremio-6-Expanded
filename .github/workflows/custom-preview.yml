@@ -91,8 +91,7 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - Playback automatically applies your saved **Anime** or **Live Action** preset when a show starts. Catalog metadata backs up the anime index, and **Global** remains the fallback.
-          - Applying **Default** now enables ambient border blur, turns off upscaling, and sets Enhancement to 0%.
+          - Each video starts on **Default** with ambient border blur on, upscaling off, and Enhancement at 0%. Choose a saved preset and click **Apply preset** to use it for the current video.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

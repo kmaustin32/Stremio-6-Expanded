@@ -46,46 +46,16 @@
         } catch {return null;}
     }
 
-    function playerTitle(path) {
-        const [, route, , , , type, encodedId] = path.split('/');
-        if (route !== 'player' || !['movie', 'series', 'anime'].includes(type) || !encodedId) return null;
-        try {
-            const id = decodeURIComponent(encodedId);
-            if (!/^[\w.:-]{1,256}$/.test(id)) return null;
-            return {type, id};
-        } catch {return null;}
-    }
-
-    async function presetForPlayer(path) {
-        const title = playerTitle(path);
-        const global = readPreset(globalPresetKey);
-        if (!title) return global;
-        const anime = readPreset(animePresetKey), liveAction = readPreset(liveActionPresetKey);
-        if (!anime && !liveAction) return global;
-        try {
-            const category = await window.__stremioForkLists?.playbackCategory(title.id, title.type);
-            if (category === 'anime') return anime ?? global;
-            if (category === 'live-action') return liveAction ?? global;
-        } catch { /* An unavailable Library or index can fall back to the global preset. */ }
-        return global;
-    }
-
-    async function applyPlayerPreset({loadId, ready}) {
+    function applyDefaultPreset({loadId, ready}) {
         if (!Number.isSafeInteger(loadId) || loadId <= 0) return;
-        const path = location.hash.split('?')[0];
         if (ready === false && (!playerLoad || loadId > playerLoad.id))
-            playerLoad = {id:loadId, path, preset:activePlayer() ? presetForPlayer(path) : null};
+            playerLoad = {id:loadId};
         const load = playerLoad;
         if (ready !== true || !activePlayer() || load?.id !== loadId || load.ready) return;
-        // Native loading can start just before the hosted player updates its route.
-        if (load.path !== path) {
-            load.path = path;
-            load.preset = presetForPlayer(path);
-        }
+        load.path = location.hash.split('?')[0];
         load.ready = true;
-        const preset = await load.preset;
-        if (!preset || load.manualPreset || playerLoad !== load || location.hash.split('?')[0] !== path) return;
-        send(playerCommand, presetAction('media-preset', loadId, preset));
+        send(playerCommand, presetAction('media-preset', loadId, defaultPreset));
+        if (playbackDialog?.open && playbackDialog.playerPath === load.path) playbackDialog.resetForVideo();
     }
 
     function presetAction(command, loadId, preset) {
@@ -325,7 +295,6 @@
             const preset = selectedPreset();
             if (!canApplyPreset(preset)) return;
             applySharpening();
-            playerLoad.manualPreset = true;
             operate(presetAction('apply-preset', playerLoad.id, preset));
         }
         const applySaved = button('Apply preset', applySelectedPreset);
@@ -367,6 +336,15 @@
             updatePresetButtons(preset);
         }
         showSavedPreset();
+        popup.resetForVideo = () => {
+            cancelAnimationFrame(sharpenFrame);
+            sharpenFrame = undefined;
+            scope.value = 'default';
+            feedback = '';
+            showSavedPreset();
+            renderMessage();
+            refresh();
+        };
         const show = status => {
             videoStatus = status;
             updatePresetButtons();
@@ -464,7 +442,7 @@
             pending.delete(payload.requestId);
             receive?.(payload);
         } else if (name === 'expanded-playback-status') playbackDialog?.showStatus(payload);
-        else if (name === 'mpv-event-video-ready') void applyPlayerPreset(payload);
+        else if (name === 'mpv-event-video-ready') applyDefaultPreset(payload);
     });
 
     const activeHelp = () => /^#\/settings\/help\/?(?:\?|$)/.test(location.hash);

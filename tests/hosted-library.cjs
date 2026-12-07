@@ -155,8 +155,6 @@ const injected = ['next_episode.js','fork-lists.js','library_adapter.js','episod
         await listChips.getByText('Anime',{exact:true}).click();
         await page.waitForURL('**/*forkList=anime*');
         await page.getByText('Alpha',{exact:true}).waitFor();
-        assert.equal(await page.evaluate(() => window.__stremioForkLists.playbackCategory('tt101','movie')), 'anime',
-            'Playback presets follow manual Library category moves');
         await page.getByText('Anime Two',{exact:true}).waitFor();
         await toolbar.locator('.fork-library-type').click();
         await page.getByText(/^Movies?$/).click();

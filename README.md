@@ -4,10 +4,9 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
-## What's new in 5.2.10
+## What's new in 5.2.11
 
-- Playback automatically applies the saved **Anime** or **Live Action** preset when a show starts. The app uses the anime index and public catalog metadata, including for titles outside your Library. **Global** is the fallback when the matching preset is unavailable.
-- Applying **Default** turns on ambient border blur, turns off upscaling, and sets Enhancement to 0% for the current video.
+- Each video starts on **Default** with ambient border blur on, upscaling off, and Enhancement at 0%. Your saved **Anime**, **Live Action**, and **Global** presets are available through **Apply preset** for the current video.
 
 ## What's new in 5.2.9
 

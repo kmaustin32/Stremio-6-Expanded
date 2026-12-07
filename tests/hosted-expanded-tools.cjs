@@ -64,16 +64,6 @@ async function assertInsetFocus(control, accent) {
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
         await page.route('https://expanded-fixture.test/**', route => route.fulfill({status:404,body:'synthetic fixture'}));
-        const catalogCalls = [];
-        await page.route(/^https:\/\/v3-cinemeta\.strem\.io\/meta\/series\/(tt1234567|tt88888888|tt99999999)\.json$/, route => {
-            const id = /tt\d+/.exec(route.request().url())[0];
-            catalogCalls.push(id);
-            const meta = id === 'tt88888888' ? {id, genres:['Animation', 'Action'], country:'Japan'} :
-                {id, genres:['Drama'], country:'United States'};
-            return route.fulfill({headers:{'Access-Control-Allow-Origin':'*'}, json:{meta}});
-        });
-        await page.route('https://raw.githubusercontent.com/Fribb/anime-lists/master/indices/imdb_index.json',
-            route => route.fulfill({status:503, headers:{'Access-Control-Allow-Origin':'*'}}));
         await page.addInitScript({content:
             'window.fixtureExpandedVersion = ' + JSON.stringify(version) + ';\n' +
             'window.fixtureBetaUpdate = ' + JSON.stringify(betaUpdate) + ';\n' + String.raw`
@@ -459,7 +449,6 @@ async function assertInsetFocus(control, accent) {
             localStorage.setItem('stremio-expanded-click-to-pause', 'off');
             localStorage.setItem('stremio-expanded-playback-default-v1', JSON.stringify({shader:0,sharpening:20,blur:false}));
             localStorage.setItem('stremio-expanded-playback-title-v1:series:kitsu:2', JSON.stringify({shader:7,sharpening:150,blur:true}));
-            localStorage.setItem('stremio-fork-anime-imdb-index-v1', JSON.stringify({fetchedAt:Date.now(),ids:['tt99999999']}));
         });
         await observeSurface();
         await videoSurface.dispatchEvent('click', {button:0});
@@ -512,24 +501,23 @@ async function assertInsetFocus(control, accent) {
             await tools.waitFor({state:'detached'});
             await toolsButton.waitFor();
         };
-        const applyMedia = async (load, expected, alreadyLoading = false) => {
-            const action = 'media-preset-' + load + '-' + expected.join('-');
-            if (!alreadyLoading) await page.evaluate(load => window.fixtureVideoReady(false, load), load);
-            assert.ok(!(await page.evaluate(() => window.playerCalls)).includes(action), 'Wait until this media is ready');
-            await page.evaluate(load => window.fixtureVideoReady(true, load), load);
-            await page.waitForFunction(action => window.playerCalls.includes(action), action);
-            await page.keyboard.press('Alt+x');
-            await tools.getByRole('button',{name:'Ambient Blur: ' + (expected[2] ? 'On' : 'Off')}).waitFor();
-            assert.equal(await upscaling.inputValue(), String(expected[0]));
-            assert.equal(await sharpening.inputValue(), String(expected[1]));
-        };
-        await applyMedia(1, [1,75,1]);
         const waitLivePreset = async (mode, level, enabled) => {
             await page.waitForFunction(({mode, level}) =>
                 document.querySelector('#expanded-playback-upscaling')?.value === String(mode) &&
                 document.querySelector('#expanded-playback-sharpening')?.value === String(level), {mode, level});
             await tools.getByRole('button',{name:'Ambient Blur: ' + (enabled ? 'On' : 'Off')}).waitFor();
         };
+        const startOnDefault = async (load, {alreadyLoading = false, menuOpen = false} = {}) => {
+            const action = 'media-preset-' + load + '-0-0-1';
+            if (!alreadyLoading) await page.evaluate(load => window.fixtureVideoReady(false, load), load);
+            assert.ok(!(await page.evaluate(() => window.playerCalls)).includes(action), 'Wait until this media is ready');
+            await page.evaluate(load => window.fixtureVideoReady(true, load), load);
+            await page.waitForFunction(action => window.playerCalls.includes(action), action);
+            if (!menuOpen) await page.keyboard.press('Alt+x');
+            await waitLivePreset(0, 0, true);
+            assert.equal(await scope.inputValue(), defaultKey);
+        };
+        await startOnDefault(1);
         const stagePreset = async (key, previous) => {
             const commands = await page.evaluate(() => window.playerCalls);
             await scope.selectOption(key);
@@ -537,7 +525,7 @@ async function assertInsetFocus(control, accent) {
                 'Choosing a preset must not send a player command');
             await waitLivePreset(...previous);
         };
-        await stagePreset(liveKey, [1,75,true]);
+        await stagePreset(liveKey, [0,0,true]);
         await applyPreset.click();
         await waitLivePreset(0, 30, false);
         await stagePreset(globalKey, [0,30,false]);
@@ -563,72 +551,40 @@ async function assertInsetFocus(control, accent) {
         await restoreFrame.waitFor();
         assert.deepEqual((await page.evaluate(() => window.playerCalls)).filter(action => action.startsWith('apply-preset-')),
             ['apply-preset-1-0-30-0','apply-preset-1-0-20-0','apply-preset-1-1-75-1','apply-preset-1-1-75-1','apply-preset-1-0-0-1']);
+        await stagePreset(animeKey, [0,0,true]);
+        await applyPreset.click();
+        await waitLivePreset(1, 75, true);
         await page.evaluate(() => window.fixtureVideoReady(true, 1));
-        assert.equal((await page.evaluate(() => window.playerCalls)).filter(action => action.startsWith('media-preset-')).length, 1);
+        await waitLivePreset(1, 75, true);
         await navigatePlayer(playerPath('kitsu:2','kitsu:2:2','https://expanded-fixture.test/another-source.json'));
-        await applyMedia(2, [1,75,1]);
-        await navigatePlayer(playerPath('kitsu:2','kitsu:2:3'));
-        await applyMedia(3, [1,75,1]);
+        await startOnDefault(2);
+        await stagePreset(liveKey, [0,0,true]);
+        await applyPreset.click();
+        await waitLivePreset(0, 30, false);
+        await startOnDefault(3, {menuOpen:true});
         await page.evaluate(() => window.fixtureVideoReady(false, 4));
         await navigatePlayer(playerPath('tt1234567','tt1234567:1:1'));
-        await applyMedia(4, [0,30,0], true);
+        await startOnDefault(4, {alreadyLoading:true});
         const barePath = '#/player/' + encodeURIComponent(stream);
         await navigatePlayer(barePath);
-        await applyMedia(5, [0,20,0]);
+        await startOnDefault(5);
         assert.equal(await scope.locator('option').count(), 4);
-        await stagePreset(globalKey, [0,20,false]);
+        await stagePreset(globalKey, [0,0,true]);
+        await applyPreset.click();
+        await waitLivePreset(0, 20, false);
         await clearPreset.click();
         await tools.getByText('Saved preset cleared.').waitFor();
         await waitLivePreset(0, 20, false);
+        assert.equal(await applyPreset.isDisabled(), true, 'An unsaved Global preset cannot be applied');
         await page.evaluate(() => {
             window.fixtureVideoReady(false, 6);
             window.fixtureVideoReady(true, 5);
-            window.fixtureVideoReady(true, 6);
         });
-        await tools.getByRole('button',{name:'Ambient Blur: Off'}).waitFor();
-        await page.waitForFunction(() => document.querySelector('#expanded-playback-sharpening')?.value === '0');
-        assert.equal((await page.evaluate(() => window.playerCalls)).filter(action => action.startsWith('media-preset-')).length, 5);
-        assert.equal(await applyPreset.isDisabled(), true, 'An unsaved Global preset cannot be applied');
-        await stagePreset(defaultKey, [0,0,false]);
-        assert.equal(await applyPreset.isEnabled(), true, 'Default remains available without a saved Global preset');
-        await navigatePlayer(playerPath('kitsu:3','kitsu:3:1'));
-        await page.evaluate(() => {
-            const lists = window.__stremioForkLists;
-            const previous = lists.playbackCategory;
-            lists.playbackCategory = () => new Promise(resolve => {
-                window.finishCategoryLookup = () => {lists.playbackCategory = previous; resolve('anime');};
-            });
-            window.fixtureVideoReady(false, 7);
-            window.fixtureVideoReady(true, 7);
-        });
-        await page.keyboard.press('Alt+x');
-        await tools.waitFor();
-        await tools.getByRole('button',{name:'Ambient Blur: Off'}).waitFor();
-        await stagePreset(liveKey, [0,0,false]);
-        await applyPreset.click();
-        await waitLivePreset(0, 30, false);
-        await page.evaluate(async () => {
-            window.finishCategoryLookup();
-            await new Promise(requestAnimationFrame);
-        });
-        assert.ok(!(await page.evaluate(() => window.playerCalls)).some(action => action.startsWith('media-preset-7-')),
-            'A delayed category lookup cannot override an explicitly applied preset');
-        await navigatePlayer(playerPath('tt99999999','tt99999999:1:1'));
-        await applyMedia(8, [1,75,1]);
-        assert.ok(!catalogCalls.includes('tt99999999'), 'A known anime uses the index without a title lookup');
-        await navigatePlayer(playerPath('tt88888888','tt88888888:1:1'));
-        await applyMedia(9, [1,75,1]);
-        await navigatePlayer(playerPath('tt88888888','tt88888888:1:2'));
-        await applyMedia(10, [1,75,1]);
-        assert.equal(catalogCalls.filter(id => id === 'tt88888888').length, 1, 'Episodes share a catalog classification');
-        await page.evaluate(() => localStorage.removeItem('stremio-fork-anime-imdb-index-v1'));
-        await page.reload();
-        await toolsButton.waitFor();
-        await applyMedia(1, [1,75,1]);
-        await navigatePlayer(playerPath('tt1234567','tt1234567:1:2'));
-        await applyMedia(2, [0,30,0]);
+        await startOnDefault(6, {alreadyLoading:true, menuOpen:true});
+        assert.deepEqual((await page.evaluate(() => window.playerCalls)).filter(action => action.startsWith('media-preset-')),
+            [1,2,3,4,5,6].map(load => 'media-preset-' + load + '-0-0-1'));
         assert.deepEqual(errors, []);
-        console.log('PASS: updater, playback tools, native click, category presets, explicit apply and reset, themes and report copy.');
+        console.log('PASS: updater, playback tools, native click, Default at every load, manual presets, themes and report copy.');
     } finally {
         await browser.close();
     }

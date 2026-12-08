@@ -6,7 +6,7 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 ## What's new in 5.2.12
 
-- Merged the official shell 5.0.29 version update. The release uses the same playback, Library, artwork, and streaming-server code as 5.2.11.
+- Merged the official shell 5.0.29 version update and restored the 25% and 50% subtitle sizes after a change to Stremio’s hosted player.
 
 ## What's new in 5.2.11
 

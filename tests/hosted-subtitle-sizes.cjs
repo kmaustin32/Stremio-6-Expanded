@@ -68,7 +68,7 @@ async function checkSubtitleSizes(page) {
         const Menu = find(source => source.includes('label:"SIZE"') && source.includes('onExtraSubtitlesSizeChanged:'));
         const useSubtitles = find(source => source.includes('subtitleSize:e') &&
             source.includes('useShortcut)("subtitlesSize"')).default;
-        const HTMLVideo = find(source => source.includes('name:"HTMLVideo"') && source.includes('video::cue'));
+        const HTMLVideo = find(source => source.includes('name:"HTMLVideo"') && source.includes('::cue'));
         const ShellVideo = find(source => source.includes('name:"ShellVideo"') && source.includes('subtitlesSize:"sub-scale"'));
         const overlay = document.createElement('section');
         overlay.id = 'subtitle-test-menu';

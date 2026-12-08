@@ -3,7 +3,7 @@
     if (window !== window.top || location.origin !== 'https://web.stremio.com' || !window.chrome?.webview) return;
 
     const smallerSizes = [25, 50];
-    const readCueSize = /25\*parseInt\((\w+\.sheet\.cssRules\[0\]\.style\.fontSize),10\)/g;
+    const readCueSize = /25\*parseInt\((\w+(?:\.sheet\.cssRules\[0\]\.style|\(\))\.fontSize),10\)/g;
     const writeCueSize = /Math\.floor\((Math\.max\(0,parseInt\(\w+,10\)\)\/25)\)\+"vmin"/g;
 
     function wrapSubtitleMenu(factory, sizes, nativeMinimum) {
@@ -42,7 +42,7 @@
             source.includes('DEFAULT_SUBTITLES_LANGUAGE:'));
         const menus = modules.filter(({source}) => source.includes('.SUBTITLES_SIZES') &&
             source.includes('label:"SIZE"') && source.includes('onExtraSubtitlesSizeChanged:'));
-        const renderers = modules.filter(({source}) => source.includes('name:"HTMLVideo"') && source.includes('video::cue'));
+        const renderers = modules.filter(({source}) => source.includes('name:"HTMLVideo"') && source.includes('::cue'));
         if (constants.length !== 1 || menus.length !== 1 || renderers.length !== 1) return false;
 
         const [renderer] = renderers;

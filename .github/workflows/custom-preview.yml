@@ -91,7 +91,8 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - Merged the official Stremio shell 5.0.29 version update and restored the 25% and 50% subtitle sizes for the current hosted player.
+          - Black-bar detection can wait for slow or briefly buffering playback to supply enough frames.
+          - Two decoded-frame checks protect very dark picture detail and help detect bars with a small corner logo. Use Ctrl+Shift+C to detect the bars or restore the frame.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

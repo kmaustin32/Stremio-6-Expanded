@@ -32,6 +32,10 @@ def main():
             'anamorphic': 'color=c=0x80A0C0:s=320x180:r=24:d=20,pad=320:240:0:30:black,setsar=8/9',
             'faint': 'color=c=0x80A0C0:s=320x180:r=24:d=20,pad=320:240:0:30:black,drawbox=x=0:y=28:w=320:h=2:color=0x080808:t=fill',
             'full-faint-edges': 'color=c=0x80A0C0:s=320x240:r=24:d=20,drawbox=x=0:y=0:w=320:h=2:color=0x080808:t=fill,drawbox=x=0:y=238:w=320:h=2:color=0x080808:t=fill',
+            'low-frame-rate': 'color=c=0x80A0C0:s=320x180:r=4:d=20,pad=320:240:0:30:black',
+            'corner-logo': 'color=c=0x80A0C0:s=320x180:r=24:d=20,pad=320:240:0:30:black,drawbox=x=12:y=4:w=30:h=12:color=white:t=fill',
+            'centered-text': 'color=c=0x80A0C0:s=320x180:r=24:d=20,pad=320:240:0:30:black,drawbox=x=139:y=221:w=42:h=7:color=white:t=fill',
+            'dark-texture': "color=s=320x240:r=24:d=20,geq=lum='if(between(Y,30,209),160,16+mod(floor(X/8)+floor(Y/3)+N,4))':cb=128:cr=128",
             'soft': "color=s=320x240:r=4:d=20,geq=lum='128+18*sin(X*0.9)':cb=128:cr=128",
             'detail1080': "color=s=1920x1080:r=4:d=0.25,geq=lum='128+18*sin(X*0.45)':cb=128:cr=128,loop=loop=79:size=1:start=0",
         }.items():
@@ -95,8 +99,8 @@ def run(args, script, assets, ffmpeg, output):
     def state():
         return json.loads(prop('user-data/stremio-bar-detection') or '{}').get('state')
 
-    def wait(predicate):
-        end = time.monotonic() + 10
+    def wait(predicate, timeout=10):
+        end = time.monotonic() + timeout
         while time.monotonic() < end:
             pump(0.05)
             if predicate():
@@ -115,7 +119,7 @@ def run(args, script, assets, ffmpeg, output):
     def detect():
         command('script-message-to', 'fork_bar_detection', 'detect')
         wait(lambda: state() != 'idle')
-        wait(lambda: state() != 'detecting')
+        wait(lambda: state() != 'detecting', timeout=18)
         assert 'stremio-fork-black-bars' not in prop('vf'), 'Remove only the temporary detector'
 
     def check_blurred_frame():
@@ -165,6 +169,7 @@ def run(args, script, assets, ffmpeg, output):
         detect()
         assert state() == 'locked' and prop('video-crop') == '320x178+0+31'
         assert prop('border-background') == 'color', 'Detection must leave blur under user control'
+        assert prop('screenshot-sw') == 'no', 'Preserve the screenshot setting'
         assert prop('hwdec') == ('auto' if args.hardware else 'no')
         assert prop('hwdec-current') == decoder, 'Detection must retain the active decoder'
         check_blurred_frame()
@@ -238,10 +243,39 @@ def run(args, script, assets, ffmpeg, output):
             print('PASS: GPU on/off retains framing, 8/10-bit output, decoder and filter preservation')
             setprop('hwdec', 'no')
 
-        for name in ['full', 'dark', 'uneven', 'full-faint-edges']:
+        for name in ['full', 'dark', 'uneven', 'full-faint-edges', 'dark-texture', 'centered-text']:
             load(name)
             detect()
             assert state() in ['no-bars', 'uncertain'] and not prop('video-crop'), name
+        load('corner-logo')
+        setprop('glsl-shaders', str(assets / 'shaders/FSR.glsl'))
+        detect()
+        assert state() == 'locked' and prop('video-crop') == '320x178+0+31', prop('user-data/stremio-bar-detection')
+        check_blurred_frame()
+        assert prop('glsl-shaders') == str(assets / 'shaders/FSR.glsl')
+        setprop('glsl-shaders', '')
+        print('PASS: remove a small corner logo with the bars, preserve bright centered marks and near-black picture texture')
+
+        load('low-frame-rate')
+        setprop('speed', '0.05')
+        command('script-message-to', 'fork_bar_detection', 'detect')
+        wait(lambda: state() == 'detecting')
+        pump(4)
+        assert state() == 'detecting' and not prop('video-crop')
+        setprop('speed', '0.5')
+        wait(lambda: state() != 'detecting', timeout=18)
+        assert state() == 'locked' and prop('video-crop') == '320x178+0+31', prop('user-data/stremio-bar-detection')
+        assert 'stremio-fork-black-bars' not in prop('vf')
+        setprop('speed', '1')
+        print('PASS: detection survives a delay in fresh frames and finishes at two frames per second')
+
+        load('low-frame-rate')
+        setprop('speed', '0.01')
+        detect()
+        assert state() == 'uncertain' and not prop('video-crop'), prop('user-data/stremio-bar-detection')
+        setprop('speed', '1')
+        print('PASS: detection times out and removes its filter when video frames stop advancing')
+
         load('full')
         command('vf', 'add', '@playback-resize:lavfi=[scale=640:480]')
         wait(lambda: prop('video-out-params/w') == '640')
@@ -257,6 +291,16 @@ def run(args, script, assets, ffmpeg, output):
             detect()
             assert state() == 'locked', prop('user-data/stremio-bar-detection')
             check_blurred_frame()
+
+        load('bars')
+        prior_crop = '320x210+0+15'
+        setprop('file-local-options/video-crop', prior_crop)
+        wait(lambda: prop('video-out-params/crop-y') == '15')
+        detect()
+        assert state() == 'locked', prop('user-data/stremio-bar-detection')
+        command('script-message-to', 'fork_bar_detection', 'detect')
+        wait(lambda: state() == 'idle')
+        assert prop('video-crop') == prior_crop
 
         load('bars')
         command('script-message-to', 'fork_bar_detection', 'detect')

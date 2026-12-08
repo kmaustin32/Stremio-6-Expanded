@@ -4,6 +4,10 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.2.13
+
+- **Ctrl+Shift+C** gives slow or briefly buffering videos more time to confirm baked-in black bars. Detection checks two frames for picture detail near the edges and can recognize bars that contain a small corner logo.
+
 ## What's new in 5.2.12
 
 - Merged the official shell 5.0.29 version update and restored the 25% and 50% subtitle sizes after a change to Stremio’s hosted player.

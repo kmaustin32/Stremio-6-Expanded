@@ -1,8 +1,10 @@
 -- Manual encoded-black-bar detection. No startup or continuous autocropping.
--- Detection uses cropdetect metadata; the lasting crop is applied by the VO,
+-- Detection uses cropdetect metadata and checks two video frames for picture
+-- detail in the proposed bars. The lasting crop is applied by the VO,
 -- which supports hardware decoding and the existing ambient border blur.
 local mp = require 'mp'
 local label = 'stremio-fork-black-bars'
+local max_detection_seconds = 16
 local timer, started, baseline_crop, locked_crop, locked_geometry
 local last_time, stable_since, previous, samples
 local edge_candidate, download_format
@@ -97,6 +99,125 @@ local function refined_axis(start, size, candidate_start, candidate_size, minimu
     return start, size
 end
 
+local function picture_edge(frame, across_x, reverse, source_size)
+    local depth = across_x and frame.h or frame.w
+    local span = across_x and frame.w or frame.h
+    local columns = math.min(64, span)
+    local histogram = {}
+    local logo_left, logo_right, logo_top, logo_bottom = columns, 0, depth, -1
+    local dark_count, bright_rows = 0, 0
+    -- Keep the last two lines out of the flatness check. The transition can
+    -- contain faint residue, which the independent cropdetect pass refines.
+    local rows = {}
+    local edge
+    for d = 0, math.min(depth - 1, math.floor(depth * 0.27) + 2) do
+        local line = reverse and depth - 1 - d or d
+        local values, bright = {}, 0
+        for i = 1, columns do
+            local cross = math.floor((i - 0.5) * span / columns)
+            local x, y = cross, line
+            if not across_x then x, y = line, cross end
+            local offset = y * frame.stride + x * 4 + 1
+            local b, g, r = frame.data:byte(offset, offset + 2)
+            local value = math.max(b, g, r)
+            if value >= 24 then bright = bright + 1 end
+            values[i] = value
+        end
+        if bright >= columns * 0.55 then
+            bright_rows = bright_rows + 1
+            if bright_rows == 3 then
+                edge = d - 2
+                break
+            end
+        else
+            bright_rows = 0
+        end
+        rows[d % 5] = values
+        if d >= 4 then
+            for i, value in ipairs(rows[(d - 4) % 5]) do
+                if value < 24 then
+                    histogram[value] = (histogram[value] or 0) + 1
+                    dark_count = dark_count + 1
+                else
+                    logo_left, logo_right = math.min(logo_left, i), math.max(logo_right, i)
+                    logo_top = math.min(logo_top, d - 4)
+                    logo_bottom = d - 4
+                end
+            end
+        end
+    end
+    if not edge or dark_count == 0 then return nil end
+    local source_edge = math.floor(edge * source_size / depth + 0.5)
+    if source_edge < 4 then return nil end
+    local flat_count, black_level = 0, 0
+    for value = 0, 23 do
+        local count = (histogram[value - 1] or 0) + (histogram[value] or 0) + (histogram[value + 1] or 0)
+        if count > flat_count then flat_count, black_level = count, value end
+    end
+    if black_level > 18 or flat_count < dark_count * 0.92 then return nil end
+    local logo_side
+    if logo_bottom >= 0 then
+        if logo_right - logo_left + 1 > columns * 0.20 or
+            logo_bottom - logo_top + 1 > edge * 0.65 or logo_bottom >= edge - 4 then return nil end
+        if logo_right <= columns * 0.33 then logo_side = 'first'
+        elseif logo_left >= columns * 0.67 then logo_side = 'last'
+        else return nil end
+    end
+    return {depth = source_edge, logo_side = logo_side}
+end
+
+local function check_picture(r)
+    -- Read the unscaled frame in memory before GPU tone mapping or shaders can
+    -- flatten texture near black. Restore the screenshot option immediately.
+    -- This excludes VO crop, letterbox fill, subtitles and the player UI.
+    local option = 'options/screenshot-sw'
+    local previous_option = mp.get_property_native(option)
+    if previous_option == nil or (not previous_option and not mp.set_property_native(option, true)) then return {} end
+    local frame = mp.command_native({'screenshot-raw', 'video', 'bgr0'})
+    if not previous_option then mp.set_property_native(option, previous_option) end
+    -- mpv still adjusts unscaled screenshot dimensions for anamorphic video.
+    if not frame or type(frame.data) ~= 'string' or frame.w ~= mp.get_property_number('video-out-params/dw') or
+        frame.h ~= mp.get_property_number('video-out-params/dh') or
+        frame.stride < frame.w * 4 or #frame.data < frame.stride * frame.h then
+        return {}
+    end
+    return {
+        left = picture_edge(frame, false, false, r.frame_w),
+        right = picture_edge(frame, false, true, r.frame_w),
+        top = picture_edge(frame, true, false, r.frame_h),
+        bottom = picture_edge(frame, true, true, r.frame_h),
+    }
+end
+
+local function confirmed_axis(start, size, refined_start, refined_size, full, leading, trailing, first, second)
+    local a, b, c, d = first[leading], first[trailing], second[leading], second[trailing]
+    if not a or not b or not c or not d or math.abs(a.depth - c.depth) > 2 or
+        math.abs(b.depth - d.depth) > 2 then
+        return 0, full
+    end
+    local before, after = math.min(a.depth, c.depth), math.min(b.depth, d.depth)
+    local tolerance = math.max(4, full * 0.02)
+    if math.abs(before - after) > tolerance or full - before - after < full * 0.5 then
+        return 0, full
+    end
+
+    local ending = full - start - size
+    if start >= 4 and ending >= 4 and math.abs(start - ending) <= tolerance and
+        math.abs(start - before) <= 2 and math.abs(ending - after) <= 2 then
+        local refined_end = full - refined_start - refined_size
+        if math.abs(refined_start - before) <= 2 and math.abs(refined_end - after) <= 2 then
+            return refined_axis(start, size, refined_start, refined_size, full * 0.5)
+        end
+        return start, size
+    end
+    -- A small off-center logo can stop cropdetect well before the real edge.
+    -- Only recover that crop if both frames saw the same kind of obstruction.
+    if (a.logo_side and a.logo_side == c.logo_side) or (b.logo_side and b.logo_side == d.logo_side) then
+        return before, full - before - after
+    end
+    return 0, full
+end
+
 local function finish(r)
     -- The detector runs at the end of the filter chain, in the same pixel
     -- coordinates that the VO uses for video-crop. Keep those dimensions before
@@ -110,24 +231,13 @@ local function finish(r)
         status('uncertain', 'Black bars uncertain: picture unchanged. Try a brighter scene.')
         return
     end
-    local right, bottom = width - r.x - r.w, height - r.y - r.h
-    -- Ignore rounding-only differences, and reject unbalanced dark picture edges.
-    local horizontal = r.x >= 4 and right >= 4 and math.abs(r.x - right) <= math.max(4, width * 0.02)
-    local vertical = r.y >= 4 and bottom >= 4 and math.abs(r.y - bottom) <= math.max(4, height * 0.02)
+    local first, second = r.refined.picture, r.picture
+    r.x, r.w = confirmed_axis(r.x, r.w, r.refined.x, r.refined.w, width, 'left', 'right', first, second)
+    r.y, r.h = confirmed_axis(r.y, r.h, r.refined.y, r.refined.h, height, 'top', 'bottom', first, second)
+    local horizontal, vertical = r.w < width, r.h < height
     if not horizontal and not vertical then
         status('no-bars', 'No clear black bars: picture unchanged.')
         return
-    end
-    -- Crop only confidently detected axes. Preserve the other axis completely.
-    if not horizontal then r.x = 0; r.w = width end
-    if not vertical then r.y = 0; r.h = height end
-    if r.refined then
-        if horizontal then
-            r.x, r.w = refined_axis(r.x, r.w, r.refined.x, r.refined.w, width * 0.5)
-        end
-        if vertical then
-            r.y, r.h = refined_axis(r.y, r.h, r.refined.y, r.refined.h, height * 0.5)
-        end
     end
     -- Shader upscalers run before the VO crop and can sample the encoded black
     -- pixels immediately outside it. Exclude one source pixel at confirmed bar
@@ -150,12 +260,20 @@ end
 local function sample()
     local now = mp.get_time()
     local position = mp.get_property_number('time-pos')
-    if mp.get_property_native('pause') or not position or
-        (last_time and (position < last_time - 0.1 or position - last_time > 2)) then
+    if mp.get_property_native('pause') or
+        (position and last_time and (position < last_time - 0.1 or position - last_time > 2)) then
         stop_sampling()
         status('cancelled', 'Black-bar detection cancelled: picture unchanged.')
         return
     end
+    -- Only advancing playback counts toward either measurement. Allow a
+    -- buffering gap or slow frame rate, with a finite deadline for the request.
+    if now - started >= max_detection_seconds then
+        stop_sampling()
+        status('uncertain', 'Black bars uncertain: picture unchanged. Try a brighter scene.')
+        return
+    end
+    if not position or mp.get_property_native('paused-for-cache') then return end
     if not last_time or position > last_time + 0.01 then
         local r = rectangle(mp.get_property_native('vf-metadata/' .. label))
         if r then
@@ -172,26 +290,30 @@ local function sample()
         end
         last_time = position
         if samples >= 6 and now - stable_since >= 0.5 then
-            if not edge_candidate or edge_candidate.frame_w ~= r.frame_w or edge_candidate.frame_h ~= r.frame_h then
-                edge_candidate = r
+            if edge_candidate and edge_candidate.frame_w == r.frame_w and edge_candidate.frame_h == r.frame_h then
+                r.picture = check_picture(r)
+                r.refined = edge_candidate
+                finish(r)
+            else
+                local limit = 32
+                if edge_candidate then
+                    edge_candidate = nil
+                else
+                    r.picture = check_picture(r)
+                    edge_candidate = r
+                    limit = 20
+                end
                 -- Measure the conservative baseline independently. Replacing our
                 -- labelled filter retains unrelated filters and resets metadata.
-                if not mp.commandv('no-osd', 'vf', 'add', detector_filter(20)) then
+                if not mp.commandv('no-osd', 'vf', 'add', detector_filter(limit)) then
                     stop_sampling()
                     status('error', 'Black-bar detection unavailable: picture unchanged.')
                     return
                 end
                 previous, samples, stable_since = nil, 0, now
-            else
-                r.refined = edge_candidate
-                finish(r)
             end
             return
         end
-    end
-    if now - started >= 3 then
-        stop_sampling()
-        status('uncertain', 'Black bars uncertain: picture unchanged. Try a brighter scene.')
     end
 end
 

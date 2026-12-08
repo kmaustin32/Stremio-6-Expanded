@@ -4,6 +4,10 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.2.12
+
+- Merged the official shell 5.0.29 version update. The release uses the same playback, Library, artwork, and streaming-server code as 5.2.11.
+
 ## What's new in 5.2.11
 
 - Each video starts on **Default** with ambient border blur on, upscaling off, and Enhancement at 0%. Your saved **Anime**, **Live Action**, and **Global** presets are available through **Apply preset** for the current video.

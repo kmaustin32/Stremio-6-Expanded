@@ -1,9 +1,9 @@
 # Keeping official updates compatible with the fork
 
 The current official baseline is `Stremio/stremio-shell-ng` main at
-`1d4d5fc8dae334f5722e5fe2ded6d390f8768bd9`. It includes streaming server
-4.23.0 and a change that preserves magnet and torrent associations when the
-official updater runs. Expanded uses its own updater, installer, and release tags.
+`adf8018f997840e5c7b2d191875fe4d31b8fbe19` (official shell 5.0.29).
+It includes streaming server 4.23.0 and the official updater’s fix for magnet
+and torrent associations. Expanded uses its own updater, installer, and release tags.
 
 ## Integration workflow
 

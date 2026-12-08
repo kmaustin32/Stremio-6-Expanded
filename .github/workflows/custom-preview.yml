@@ -91,7 +91,7 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - Each video starts on **Default** with ambient border blur on, upscaling off, and Enhancement at 0%. Choose a saved preset and click **Apply preset** to use it for the current video.
+          - Merged the official Stremio shell 5.0.29 version update and reran the Windows, playback, Library, and installer checks.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

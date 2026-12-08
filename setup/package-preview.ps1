@@ -66,16 +66,79 @@ function Start-And-Check([string] $Directory, [string] $Executable = 'Stremio 6 
     }
 }
 
+function Read-RegistryValue([string] $Subkey, [string] $Name) {
+    $key = Get-Item -LiteralPath "HKCU:\Software\$Subkey" -ErrorAction SilentlyContinue
+    if ($key) { $key.GetValue($Name) }
+}
+
+function Assert-RegistryValue([string] $Subkey, [string] $Name, $Expected) {
+    if ((Read-RegistryValue $Subkey $Name) -ne $Expected) {
+        throw "Unexpected registry value '$Name' in HKCU:\Software\$Subkey."
+    }
+}
+
+function Check-SharedAssociations {
+    foreach ($subkey in $existingDefaults.Keys) {
+        Assert-RegistryValue $subkey '' $existingDefaults[$subkey]
+    }
+}
+
+function Check-ExpandedAssociations([string] $Directory) {
+    $capabilities = 'Stremio6Expanded\Capabilities'
+    $command = '"{0}" "%1"' -f (Join-Path $Directory 'Stremio 6 Expanded.exe')
+    Assert-RegistryValue 'RegisteredApplications' 'Stremio 6 Expanded' "Software\$capabilities"
+    Assert-RegistryValue "$capabilities\URLAssociations" 'stremio' 'Stremio6Expanded.Url'
+    Assert-RegistryValue "$capabilities\URLAssociations" 'magnet' 'Stremio6Expanded.Magnet'
+    Assert-RegistryValue "$capabilities\FileAssociations" '.torrent' 'Stremio6Expanded.Torrent'
+    Assert-RegistryValue 'Classes\.torrent\OpenWithProgids' 'Stremio6Expanded.Torrent' ''
+    foreach ($type in 'Url', 'Magnet', 'Torrent') {
+        Assert-RegistryValue "Classes\Stremio6Expanded.$type\shell\open\command" '' $command
+    }
+    foreach ($type in 'Url', 'Magnet') {
+        Assert-RegistryValue "Classes\Stremio6Expanded.$type" 'URL Protocol' ''
+    }
+    Check-SharedAssociations
+}
+
+function Check-AssociationCleanup {
+    Assert-RegistryValue 'RegisteredApplications' 'Stremio 6 Expanded' $null
+    Assert-RegistryValue 'Classes\.torrent\OpenWithProgids' 'Stremio6Expanded.Torrent' $null
+    foreach ($subkey in 'Stremio6Expanded\Capabilities', 'Classes\Stremio6Expanded.Url',
+            'Classes\Stremio6Expanded.Magnet', 'Classes\Stremio6Expanded.Torrent') {
+        if (Test-Path -LiteralPath "HKCU:\Software\$subkey") {
+            throw "Expanded left an association key behind after uninstall: $subkey"
+        }
+    }
+    Check-SharedAssociations
+}
+
 Compare-Payload $portable
 if ((Get-Item (Join-Path $portable 'Stremio 6 Expanded.exe')).VersionInfo.ProductName -ne 'Stremio 6 Expanded') {
     throw 'The executable product name did not change.'
 }
 Start-And-Check $portable
 
+# Exercise coexistence with existing choices in the isolated CI account.
+$existingDefaults = @{}
+$foreignDefaults = @{
+    'Classes\stremio\shell\open\command' = '"C:\ExistingStremio\Stremio.exe" "%1"'
+    'Classes\magnet\shell\open\command' = '"C:\ExistingClient\Client.exe" "%1"'
+    'Classes\.torrent' = 'ExistingClient.Torrent'
+}
+foreach ($subkey in $foreignDefaults.Keys) {
+    if ($null -eq (Read-RegistryValue $subkey '')) {
+        $path = "HKCU:\Software\$subkey"
+        if (!(Test-Path -LiteralPath $path)) { New-Item -Path $path -Force | Out-Null }
+        Set-Item -LiteralPath $path -Value $foreignDefaults[$subkey]
+    }
+    $existingDefaults[$subkey] = Read-RegistryValue $subkey ''
+}
+
 $install = Join-Path $env:LOCALAPPDATA 'Programs/Stremio 6 Expanded'
 $process = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -WindowStyle Hidden -Wait -PassThru
 if ($process.ExitCode) { throw "Installer smoke test failed ($($process.ExitCode))." }
 Compare-Payload $install
+Check-ExpandedAssociations $install
 $shortcut = Join-Path ([Environment]::GetFolderPath('Programs')) 'Stremio 6 Expanded.lnk'
 if (!(Test-Path -LiteralPath $shortcut)) { throw 'The renamed Start menu shortcut is missing.' }
 Start-And-Check $install
@@ -85,6 +148,7 @@ $uninstall = Start-Process -FilePath (Join-Path $install 'unins000.exe') -Argume
 if ($uninstall.ExitCode -or (Test-Path -LiteralPath (Join-Path $install 'Stremio 6 Expanded.exe'))) {
     throw 'Installer uninstall smoke test failed.'
 }
+Check-AssociationCleanup
 
 # Exercise the previous installer identity and executable name in an isolated CI account.
 $legacyRoot = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'expanded-legacy-upgrade')).FullName
@@ -116,6 +180,7 @@ New-Item -ItemType Directory -Path (Split-Path $profileMarker) | Out-Null
 $upgrade = Start-Process -FilePath $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-' -WindowStyle Hidden -Wait -PassThru
 if ($upgrade.ExitCode) { throw 'Upgrade from the previous installer identity failed.' }
 Compare-Payload $legacyInstall
+Check-ExpandedAssociations $legacyInstall
 if ((Get-Content -LiteralPath $profileMarker) -ne 'preserve-browser-profile') { throw 'The existing browser profile was overwritten.' }
 if (Test-Path -LiteralPath (Join-Path ([Environment]::GetFolderPath('Programs')) 'Stremio6-Custom.lnk')) { throw 'The old Start menu shortcut was not replaced.' }
 $target = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut).TargetPath
@@ -127,6 +192,7 @@ Start-And-Check $legacyInstall
 Start-And-Check $legacyInstall 'Stremio6-Custom.exe'
 $uninstall = Start-Process -FilePath (Join-Path $legacyInstall 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -WindowStyle Hidden -Wait -PassThru
 if ($uninstall.ExitCode) { throw 'Upgraded installation did not uninstall.' }
+Check-AssociationCleanup
 }
 
 $checksums = Get-Item -LiteralPath $installer, $zip | ForEach-Object {

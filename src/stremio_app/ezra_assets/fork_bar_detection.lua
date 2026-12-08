@@ -26,6 +26,12 @@ local function stop_sampling()
     end
 end
 
+local function cancel_sampling()
+    if not timer then return end
+    stop_sampling()
+    status('cancelled', 'Black-bar detection cancelled: picture unchanged.')
+end
+
 local function detector_filter(limit)
     -- GPU processing can produce hardware frames even with a copy-back decoder.
     -- Download only while sampling, after the existing filters, and keep the
@@ -99,10 +105,24 @@ local function refined_axis(start, size, candidate_start, candidate_size, minimu
     return start, size
 end
 
-local function picture_edge(frame, across_x, reverse, source_size)
+local function balanced_borders(before, after, full)
+    return before >= 4 and after >= 4 and math.abs(before - after) <= math.max(4, full * 0.02)
+end
+
+local function picture_fraction(start, size, full)
+    if size >= full * 0.5 and balanced_borders(start, full - start - size, full) then
+        return size / full
+    end
+end
+
+local function picture_edge(frame, across_x, reverse, source_size, fraction)
     local depth = across_x and frame.h or frame.w
     local span = across_x and frame.w or frame.h
     local columns = math.min(64, span)
+    -- Bars on the perpendicular axis can leave less than 55% of the line
+    -- inside the picture. Allow for those bars only when cropdetect found a
+    -- balanced pair, and still check the whole line for near-black detail.
+    local bright_pixels = fraction and math.min(columns * 0.55, columns * fraction - 1) or columns * 0.55
     local histogram = {}
     local logo_left, logo_right, logo_top, logo_bottom = columns, 0, depth, -1
     local dark_count, bright_rows = 0, 0
@@ -123,7 +143,7 @@ local function picture_edge(frame, across_x, reverse, source_size)
             if value >= 24 then bright = bright + 1 end
             values[i] = value
         end
-        if bright >= columns * 0.55 then
+        if bright >= bright_pixels then
             bright_rows = bright_rows + 1
             if bright_rows == 3 then
                 edge = d - 2
@@ -181,11 +201,13 @@ local function check_picture(r)
         frame.stride < frame.w * 4 or #frame.data < frame.stride * frame.h then
         return {}
     end
+    local width_fraction = picture_fraction(r.x, r.w, r.frame_w)
+    local height_fraction = picture_fraction(r.y, r.h, r.frame_h)
     return {
-        left = picture_edge(frame, false, false, r.frame_w),
-        right = picture_edge(frame, false, true, r.frame_w),
-        top = picture_edge(frame, true, false, r.frame_h),
-        bottom = picture_edge(frame, true, true, r.frame_h),
+        left = picture_edge(frame, false, false, r.frame_w, height_fraction),
+        right = picture_edge(frame, false, true, r.frame_w, height_fraction),
+        top = picture_edge(frame, true, false, r.frame_h, width_fraction),
+        bottom = picture_edge(frame, true, true, r.frame_h, width_fraction),
     }
 end
 
@@ -196,13 +218,12 @@ local function confirmed_axis(start, size, refined_start, refined_size, full, le
         return 0, full
     end
     local before, after = math.min(a.depth, c.depth), math.min(b.depth, d.depth)
-    local tolerance = math.max(4, full * 0.02)
-    if math.abs(before - after) > tolerance or full - before - after < full * 0.5 then
+    if not balanced_borders(before, after, full) or full - before - after < full * 0.5 then
         return 0, full
     end
 
     local ending = full - start - size
-    if start >= 4 and ending >= 4 and math.abs(start - ending) <= tolerance and
+    if balanced_borders(start, ending, full) and
         math.abs(start - before) <= 2 and math.abs(ending - after) <= 2 then
         local refined_end = full - refined_start - refined_size
         if math.abs(refined_start - before) <= 2 and math.abs(refined_end - after) <= 2 then
@@ -262,8 +283,7 @@ local function sample()
     local position = mp.get_property_number('time-pos')
     if mp.get_property_native('pause') or
         (position and last_time and (position < last_time - 0.1 or position - last_time > 2)) then
-        stop_sampling()
-        status('cancelled', 'Black-bar detection cancelled: picture unchanged.')
+        cancel_sampling()
         return
     end
     -- Only advancing playback counts toward either measurement. Allow a
@@ -359,6 +379,7 @@ end
 
 mp.register_script_message('detect', detect)
 mp.add_key_binding('Ctrl+Shift+c', 'detect-black-bars', detect)
+mp.register_event('seek', cancel_sampling)
 mp.register_event('video-reconfig', resize_locked_crop)
 mp.register_event('start-file', function() reset_crop(); baseline_crop = nil; status('idle') end)
 mp.register_event('end-file', function() reset_crop(); baseline_crop = nil; status('idle') end)

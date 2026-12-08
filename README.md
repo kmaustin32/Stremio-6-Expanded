@@ -4,6 +4,11 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.2.14
+
+- **Ctrl+Shift+C** detects baked-in bars on all four sides. Seeking while detection is running cancels the scan. A completed crop stays locked for the video.
+- The Windows installer adds Stremio 6 Expanded to **Default apps** for `stremio:` links, magnet links, and `.torrent` files. Existing defaults stay selected.
+
 ## What's new in 5.2.13
 
 - **Ctrl+Shift+C** gives slow or briefly buffering videos more time to confirm baked-in black bars. Detection checks two frames for picture detail near the edges and can recognize bars that contain a small corner logo.

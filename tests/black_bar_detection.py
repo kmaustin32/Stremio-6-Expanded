@@ -26,6 +26,9 @@ def main():
         for name, source in {
             'bars': 'color=c=0x80A0C0:s=320x180:r=24:d=45,pad=320:240:0:30:black',
             'pillar': 'color=c=0x80A0C0:s=240x240:r=24:d=20,pad=320:240:40:0:black',
+            'four-sided': 'color=c=0x80A0C0:s=168x180:r=24:d=20,pad=320:240:76:30:black',
+            'four-sided-half': 'color=c=0x80A0C0:s=160x120:r=24:d=20,pad=320:240:80:60:black',
+            'narrow-dark-picture': "color=s=168x240:r=24:d=20,geq=lum='if(between(Y,30,209),160,16+mod(floor(X/8)+floor(Y/3)+N,4))':cb=128:cr=128,pad=320:240:76:0:black",
             'full': 'color=c=0x80A0C0:s=320x240:r=24:d=20',
             'dark': 'color=c=black:s=320x240:r=24:d=20',
             'uneven': 'color=c=0x80A0C0:s=280x240:r=24:d=20,pad=320:240:40:0:black',
@@ -295,6 +298,21 @@ def run(args, script, assets, ffmpeg, output):
             assert state() == 'locked', prop('user-data/stremio-bar-detection')
             check_blurred_frame()
 
+        for name, expected in [('four-sided', '166x178+77+31'), ('four-sided-half', '160x120+80+60')]:
+            load(name)
+            detect()
+            assert state() == 'locked' and prop('video-crop') == expected, (name, prop('user-data/stremio-bar-detection'))
+        check_blurred_frame()
+        old_position = float(prop('time-pos'))
+        command('seek', '4', 'relative+exact')
+        wait(lambda: float(prop('time-pos') or 0) > old_position + 3.5 and prop('seeking') == 'no')
+        assert state() == 'locked' and prop('video-crop') == expected, 'A completed crop stays locked across seeks'
+        print('PASS: detects all four bars and retains a completed crop when seeking')
+
+        load('narrow-dark-picture')
+        detect()
+        assert state() == 'locked' and prop('video-crop') == '166x240+77+0', prop('user-data/stremio-bar-detection')
+
         load('bars')
         prior_crop = '320x210+0+15'
         setprop('file-local-options/video-crop', prior_crop)
@@ -314,13 +332,21 @@ def run(args, script, assets, ffmpeg, output):
         wait(lambda: state() == 'cancelled')
         assert not prop('video-crop') and 'stremio-fork-black-bars' not in prop('vf')
         setprop('pause', 'no')
+        for offset in ['1', '4']:
+            load('bars')
+            command('script-message-to', 'fork_bar_detection', 'detect')
+            wait(lambda: state() == 'detecting')
+            command('seek', offset, 'relative+exact')
+            wait(lambda: state() != 'detecting')
+            assert state() == 'cancelled', prop('user-data/stremio-bar-detection')
+            assert not prop('video-crop') and 'stremio-fork-black-bars' not in prop('vf')
         load('bars')
         command('script-message-to', 'fork_bar_detection', 'detect')
         wait(lambda: state() == 'detecting')
         load('full')
         pump(0.5)
         assert state() == 'idle' and not prop('video-crop')
-        print('PASS: no-bar/dark/asymmetric picture safety, pillarbox, anamorphic/seam cases, pause and new-file cancellation')
+        print('PASS: no-bar/dark/asymmetric picture safety, anamorphic/seam cases, and pause, seek and new-file cancellation')
 
         # A smooth gray pattern has known edge contrast and no compression noise
         # from changing frames. Compare the actual picture at different amounts.

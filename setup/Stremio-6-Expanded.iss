@@ -1,5 +1,7 @@
 #define MyAppName "Stremio 6 Expanded"
 #define MyAppExe "Stremio 6 Expanded.exe"
+#define AssocCapabilities "Software\Stremio6Expanded\Capabilities"
+#define AssocClassPrefix "Software\Classes\Stremio6Expanded."
 #define public Dependency_NoExampleSetup
 #include "CodeDependencies.iss"
 
@@ -15,6 +17,7 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 DisableProgramGroupPage=yes
+ChangesAssociations=yes
 WizardStyle=modern
 OutputBaseFilename=Stremio-6-Expanded-{#PreviewVersion}-x64-Setup
 Compression=lzma2
@@ -32,6 +35,31 @@ Type: files; Name: "{userprograms}\Stremio6-Custom.lnk"
 
 [Icons]
 Name: "{userprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExe}"
+
+[Registry]
+; Advertise Expanded as a choice using its own ProgIDs. Windows manages defaults.
+Root: HKCU; Subkey: "Software\RegisteredApplications"; ValueType: string; ValueName: "{#MyAppName}"; ValueData: "{#AssocCapabilities}"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "{#AssocCapabilities}"; ValueType: string; ValueName: "ApplicationName"; ValueData: "{#MyAppName}"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "{#AssocCapabilities}"; ValueType: string; ValueName: "ApplicationDescription"; ValueData: "Opens Stremio links, magnet links, and BitTorrent files"
+Root: HKCU; Subkey: "{#AssocCapabilities}"; ValueType: string; ValueName: "ApplicationIcon"; ValueData: "{app}\{#MyAppExe},0"
+Root: HKCU; Subkey: "{#AssocCapabilities}\URLAssociations"; ValueType: string; ValueName: "stremio"; ValueData: "Stremio6Expanded.Url"
+Root: HKCU; Subkey: "{#AssocCapabilities}\URLAssociations"; ValueType: string; ValueName: "magnet"; ValueData: "Stremio6Expanded.Magnet"
+Root: HKCU; Subkey: "{#AssocCapabilities}\FileAssociations"; ValueType: string; ValueName: ".torrent"; ValueData: "Stremio6Expanded.Torrent"
+
+Root: HKCU; Subkey: "{#AssocClassPrefix}Url"; ValueType: string; ValueData: "URL:Stremio link"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "{#AssocClassPrefix}Url"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "{#AssocClassPrefix}Url\DefaultIcon"; ValueType: string; ValueData: "{app}\{#MyAppExe},0"
+Root: HKCU; Subkey: "{#AssocClassPrefix}Url\shell\open\command"; ValueType: string; ValueData: """{app}\{#MyAppExe}"" ""%1"""
+
+Root: HKCU; Subkey: "{#AssocClassPrefix}Magnet"; ValueType: string; ValueData: "URL:BitTorrent magnet"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "{#AssocClassPrefix}Magnet"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
+Root: HKCU; Subkey: "{#AssocClassPrefix}Magnet\DefaultIcon"; ValueType: string; ValueData: "{app}\{#MyAppExe},0"
+Root: HKCU; Subkey: "{#AssocClassPrefix}Magnet\shell\open\command"; ValueType: string; ValueData: """{app}\{#MyAppExe}"" ""%1"""
+
+Root: HKCU; Subkey: "{#AssocClassPrefix}Torrent"; ValueType: string; ValueData: "BitTorrent file"; Flags: uninsdeletekey
+Root: HKCU; Subkey: "{#AssocClassPrefix}Torrent\DefaultIcon"; ValueType: string; ValueData: "{app}\{#MyAppExe},0"
+Root: HKCU; Subkey: "{#AssocClassPrefix}Torrent\shell\open\command"; ValueType: string; ValueData: """{app}\{#MyAppExe}"" ""%1"""
+Root: HKCU; Subkey: "Software\Classes\.torrent\OpenWithProgids"; ValueType: string; ValueName: "Stremio6Expanded.Torrent"; ValueData: ""; Flags: uninsdeletevalue uninsdeletekeyifempty
 
 [Run]
 Filename: "{app}\{#MyAppExe}"; Description: "Open Stremio 6 Expanded"; Flags: postinstall nowait skipifsilent

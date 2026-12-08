@@ -91,8 +91,8 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - Black-bar detection can wait for slow or briefly buffering playback to supply enough frames.
-          - Two decoded-frame checks protect very dark picture detail and help detect bars with a small corner logo. Use Ctrl+Shift+C to detect the bars or restore the frame.
+          - Ctrl+Shift+C handles baked-in bars on all four sides and cancels an in-progress detection when you seek.
+          - The Windows installer registers Expanded as an option for Stremio links, magnet links, and .torrent files while preserving current Windows defaults.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

@@ -174,6 +174,7 @@ local function picture_edge(frame, across_x, reverse, source_size, fraction, can
     -- inside the picture. Allow for those bars only when cropdetect found a
     -- balanced pair, and still check the whole line for near-black detail.
     local bright_pixels = fraction and math.min(columns * 0.55, columns * fraction - 1) or columns * 0.55
+    local candidate_row = candidate and math.floor(candidate * depth / source_size + 0.5)
     local bright_rows = 0
     local rows = {}
     local edge
@@ -190,7 +191,14 @@ local function picture_edge(frame, across_x, reverse, source_size, fraction, can
             if value >= 24 then bright = bright + 1 end
             values[i] = value
         end
-        if bright >= bright_pixels then
+        local required_brightness = bright_pixels
+        -- Near a balanced cropdetect edge, a dark scene may only reveal part
+        -- of the boundary. Require three supported lines near that edge and
+        -- still validate the darkness and texture of the whole proposed bar.
+        if candidate_row and d >= candidate_row and d <= candidate_row + math.max(2, scaled_transition) + 2 then
+            required_brightness = math.min(bright_pixels, columns * 0.125)
+        end
+        if bright >= required_brightness then
             bright_rows = bright_rows + 1
             if bright_rows == 3 then
                 edge = d - 2
@@ -208,7 +216,6 @@ local function picture_edge(frame, across_x, reverse, source_size, fraction, can
     if candidate and source_edge > candidate and source_edge - candidate <= scaled_transition then
         -- Scaling can spread the picture into the transition and delay the
         -- first mostly bright line. Check the bar up to the measured edge.
-        local candidate_row = math.floor(candidate * depth / source_size + 0.5)
         edge = math.min(edge, candidate_row)
         source_edge = candidate
     end

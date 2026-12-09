@@ -3,15 +3,19 @@ use crate::stremio_app::ipc;
 use crate::stremio_app::mpv_config;
 use crate::stremio_app::RPCResponse;
 use flume::{Receiver, Sender};
-use libmpv2::{events::Event, Format, Mpv, SetData};
+use libmpv2::{
+    events::{mpv_event_id, PropertyData},
+    mpv_format, Format, Mpv, SetData,
+};
 use native_windows_gui::{self as nwg, PartialUi};
 use std::{
     collections::VecDeque,
     convert::TryFrom,
-    ffi::CString,
+    ffi::{CStr, CString},
     mem,
+    ops::RangeInclusive,
     os::raw::c_char,
-    ptr,
+    ptr, slice,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -236,32 +240,57 @@ fn create_subtitle_thread(
 struct VideoReadyState {
     next_load_id: u64,
     current_load_id: Option<u64>,
-    pending_load_ids: VecDeque<u64>,
-    active_load_id: Option<u64>,
+    requested_entries: Option<RangeInclusive<i64>>,
+    active_entry: Option<i64>,
     file_loaded_id: Option<u64>,
     ready_sent_id: Option<u64>,
 }
 
 impl VideoReadyState {
-    fn begin_transition(&mut self, loads_file: bool) -> u64 {
+    fn begin_transition(&mut self) -> u64 {
         self.next_load_id += 1;
         self.current_load_id = Some(self.next_load_id);
+        self.requested_entries = None;
         self.file_loaded_id = None;
         self.ready_sent_id = None;
-        if loads_file {
-            self.pending_load_ids.push_back(self.next_load_id);
-        }
         self.next_load_id
     }
 
-    fn start_file(&mut self) {
-        self.active_load_id = self.pending_load_ids.pop_front();
+    fn expect_entry(&mut self, entry: i64) {
+        self.requested_entries = Some(entry..=entry);
+    }
+
+    fn start_file(&mut self, entry: i64) {
+        self.active_entry = Some(entry);
         self.file_loaded_id = None;
     }
 
+    fn matches_request(&self, entry: i64) -> bool {
+        self.requested_entries
+            .as_ref()
+            .is_some_and(|entries| entries.contains(&entry))
+    }
+
+    fn end_file(&mut self, event: &libmpv2_sys::mpv_event_end_file) {
+        if self.active_entry == Some(event.playlist_entry_id) {
+            self.active_entry = None;
+            self.file_loaded_id = None;
+            self.ready_sent_id = None;
+        }
+        if event.playlist_insert_num_entries > 0 && self.matches_request(event.playlist_entry_id) {
+            // mpv reports a contiguous range when it expands a playlist entry.
+            let first = event.playlist_insert_id;
+            let last = first + i64::from(event.playlist_insert_num_entries) - 1;
+            self.requested_entries = Some(first..=last);
+        }
+    }
+
     fn file_loaded(&mut self) {
-        if self.active_load_id == self.current_load_id {
-            self.file_loaded_id = self.active_load_id;
+        if self
+            .active_entry
+            .is_some_and(|entry| self.matches_request(entry))
+        {
+            self.file_loaded_id = self.current_load_id;
         }
     }
 
@@ -689,6 +718,82 @@ fn display_hdr_active(path: &DISPLAYCONFIG_PATH_INFO) -> Option<bool> {
     }
 }
 
+fn loadfile_entry(mpv: &Mpv, args: &[String]) -> anyhow::Result<i64> {
+    let parts = args
+        .iter()
+        .map(|arg| CString::new(arg.as_str()))
+        .collect::<Result<Vec<_>, _>>()?;
+    let mut pointers: Vec<_> = parts
+        .iter()
+        .map(|arg| arg.as_ptr())
+        .chain([ptr::null()])
+        .collect();
+    let mut result = mem::MaybeUninit::<libmpv2_sys::mpv_node>::uninit();
+
+    // SAFETY: The arguments stay alive during the call and the array is null terminated.
+    unsafe {
+        let status = libmpv2_sys::mpv_command_ret(
+            mpv.ctx.as_ptr(),
+            pointers.as_mut_ptr(),
+            result.as_mut_ptr(),
+        );
+        if status < 0 {
+            anyhow::bail!(
+                "{}",
+                CStr::from_ptr(libmpv2_sys::mpv_error_string(status)).to_string_lossy()
+            );
+        }
+        let mut result = result.assume_init();
+        let mut entry = None;
+        if result.format == mpv_format::Map {
+            let list = &*result.u.list;
+            if list.num > 0 {
+                let keys = slice::from_raw_parts(list.keys, list.num as usize);
+                let values = slice::from_raw_parts(list.values, list.num as usize);
+                for (&key, value) in keys.iter().zip(values) {
+                    if CStr::from_ptr(key).to_bytes() == b"playlist_entry_id"
+                        && value.format == mpv_format::Int64
+                    {
+                        entry = Some(value.u.int64);
+                        break;
+                    }
+                }
+            }
+        }
+        libmpv2_sys::mpv_free_node_contents(&mut result);
+        entry.ok_or_else(|| anyhow::anyhow!("mpv did not return a playlist entry ID"))
+    }
+}
+
+fn event_property(property: &libmpv2_sys::mpv_event_property) -> Option<(&str, PropertyData<'_>)> {
+    if property.data.is_null() {
+        return None;
+    }
+    // SAFETY: mpv keeps event-owned data live until the next wait on this client.
+    // Its property format determines the type and alignment of the data.
+    unsafe {
+        let name = CStr::from_ptr(property.name).to_str().ok()?;
+        let data = property.data;
+        let value = match property.format {
+            mpv_format::Flag => PropertyData::Flag(*data.cast::<i32>() != 0),
+            mpv_format::Int64 => PropertyData::Int64(*data.cast::<i64>()),
+            mpv_format::Double => PropertyData::Double(*data.cast::<f64>()),
+            mpv_format::String | mpv_format::OsdString => {
+                let text = CStr::from_ptr(*data.cast::<*const c_char>())
+                    .to_str()
+                    .ok()?;
+                if property.format == mpv_format::String {
+                    PropertyData::Str(text)
+                } else {
+                    PropertyData::OsdStr(text)
+                }
+            }
+            _ => return None,
+        };
+        Some((name, value))
+    }
+}
+
 fn create_event_thread(
     mpv_event_client: Mpv,
     observe_property_receiver: Receiver<ObserveProperty>,
@@ -712,75 +817,76 @@ fn create_event_thread(
                     .expect("failed to observer MPV property");
             }
 
-            let event = match mpv_event_client.wait_event(0.1) {
-                Some(Ok(event)) => event,
-                Some(Err(error)) => {
-                    eprintln!("Event errored: {error:?}");
+            // The Rust wrapper omits playlist IDs from StartFile and EndFile.
+            // Read the event on this client directly so readiness follows the actual entry,
+            // even when mpv replaces a queued file before emitting StartFile.
+            let event =
+                unsafe { &*libmpv2_sys::mpv_wait_event(mpv_event_client.ctx.as_ptr(), 0.1) };
+            let player_response = match event.event_id {
+                mpv_event_id::StartFile => {
+                    let started =
+                        unsafe { &*event.data.cast::<libmpv2_sys::mpv_event_start_file>() };
+                    video_ready_state
+                        .lock()
+                        .expect("cannot lock video readiness state")
+                        .start_file(started.playlist_entry_id);
                     continue;
                 }
-                // dummy event received (may be created on a wake up call or on timeout)
-                None => continue,
-            };
-
-            if matches!(
-                &event,
-                Event::PropertyChange {
-                    name: "audio-device-list",
-                    ..
+                mpv_event_id::FileLoaded => {
+                    video_ready_state
+                        .lock()
+                        .expect("cannot lock video readiness state")
+                        .file_loaded();
+                    continue;
                 }
-            ) {
-                let current_ao = mpv_event_client.get_property::<String>("current-ao");
-                if matches!(current_ao.as_deref(), Ok("null")) {
-                    if let Err(error) = mpv_event_client.command("ao-reload", &[]) {
-                        eprintln!("failed to reload MPV audio output: '{error:#}'");
+                mpv_event_id::PlaybackRestart => {
+                    let mut state = video_ready_state
+                        .lock()
+                        .expect("cannot lock video readiness state");
+                    if let Some(load_id) = state.playback_restarted() {
+                        send_video_ready(&rpc_response_sender, load_id, true);
                     }
+                    continue;
                 }
-                continue;
-            }
-
-            if matches!(&event, Event::StartFile) {
-                video_ready_state
-                    .lock()
-                    .expect("cannot lock video readiness state")
-                    .start_file();
-                continue;
-            }
-
-            if matches!(&event, Event::FileLoaded) {
-                video_ready_state
-                    .lock()
-                    .expect("cannot lock video readiness state")
-                    .file_loaded();
-                continue;
-            }
-
-            if matches!(&event, Event::PlaybackRestart) {
-                let load_id = video_ready_state
-                    .lock()
-                    .expect("cannot lock video readiness state")
-                    .playback_restarted();
-                if let Some(load_id) = load_id {
-                    send_video_ready(&rpc_response_sender, load_id, true);
+                mpv_event_id::PropertyChange => {
+                    let property =
+                        unsafe { &*event.data.cast::<libmpv2_sys::mpv_event_property>() };
+                    let Some((name, change)) = event_property(property) else {
+                        continue;
+                    };
+                    if name == "audio-device-list" {
+                        let current_ao = mpv_event_client.get_property::<String>("current-ao");
+                        if matches!(current_ao.as_deref(), Ok("null")) {
+                            if let Err(error) = mpv_event_client.command("ao-reload", &[]) {
+                                eprintln!("failed to reload MPV audio output: '{error:#}'");
+                            }
+                        }
+                        continue;
+                    }
+                    PlayerResponse(
+                        "mpv-prop-change",
+                        PlayerEvent::PropChange(PlayerProprChange::from_name_value(
+                            name.to_string(),
+                            change,
+                        )),
+                    )
                 }
-                continue;
-            }
-
-            // even if you don't do anything with the events, it is still necessary to empty the event loop
-            let player_response = match event {
-                Event::PropertyChange { name, change, .. } => PlayerResponse(
-                    "mpv-prop-change",
-                    PlayerEvent::PropChange(PlayerProprChange::from_name_value(
-                        name.to_string(),
-                        change,
-                    )),
-                ),
-                Event::EndFile(reason) => PlayerResponse(
-                    "mpv-event-ended",
-                    PlayerEvent::End(PlayerEnded::from_end_reason(reason)),
-                ),
-                Event::Shutdown => {
-                    break;
+                mpv_event_id::EndFile => {
+                    let ended = unsafe { &*event.data.cast::<libmpv2_sys::mpv_event_end_file>() };
+                    video_ready_state
+                        .lock()
+                        .expect("cannot lock video readiness state")
+                        .end_file(ended);
+                    if ended.error < 0 {
+                        eprintln!("MPV end-file error: {}", ended.error);
+                        continue;
+                    }
+                    PlayerResponse(
+                        "mpv-event-ended",
+                        PlayerEvent::End(PlayerEnded::from_end_reason(ended.reason)),
+                    )
                 }
+                mpv_event_id::Shutdown => break,
                 _ => continue,
             };
 
@@ -842,16 +948,24 @@ fn create_message_thread(
             }
             let parts: Vec<String> = cmd.into();
             if let Some((name, args)) = parts.split_first() {
-                if let Some(loads_file) = media_transition {
-                    let load_id = video_ready_state
-                        .lock()
-                        .expect("cannot lock video readiness state")
-                        .begin_transition(loads_file);
-                    send_video_ready(&rpc_response_sender, load_id, false);
-                }
                 let args = args.iter().map(String::as_str).collect::<Vec<_>>();
-                if let Err(error) = mpv.command(name, &args) {
-                    eprintln!("failed to execute MPV command: '{error:#}'")
+                if let Some(loads_file) = media_transition {
+                    let mut state = video_ready_state
+                        .lock()
+                        .expect("cannot lock video readiness state");
+                    let load_id = state.begin_transition();
+                    send_video_ready(&rpc_response_sender, load_id, false);
+                    if loads_file {
+                        // Install the entry ID before the event thread can handle the start.
+                        match loadfile_entry(&mpv, &parts) {
+                            Ok(entry) => state.expect_entry(entry),
+                            Err(error) => eprintln!("failed to execute MPV loadfile: '{error:#}'"),
+                        }
+                    } else if let Err(error) = mpv.command(name, &args) {
+                        eprintln!("failed to execute MPV command: '{error:#}'");
+                    }
+                } else if let Err(error) = mpv.command(name, &args) {
+                    eprintln!("failed to execute MPV command: '{error:#}'");
                 }
             }
             if subtitle_request_sender
@@ -1008,42 +1122,86 @@ fn create_message_thread(
 
 #[cfg(test)]
 mod tests {
-    use super::VideoReadyState;
+    use super::{loadfile_entry, Mpv, VideoReadyState};
+
+    #[test]
+    fn mpv_identifies_each_load_request() {
+        let mpv = Mpv::with_initializer(|init| {
+            init.set_property("config", "no")?;
+            init.set_property("load-scripts", "no")?;
+            init.set_property("vo", "null")?;
+            init.set_property("ao", "null")
+        })
+        .expect("test mpv");
+        let args = ["loadfile", "null://"].map(str::to_string);
+        let first = loadfile_entry(&mpv, &args).expect("first playlist entry");
+        let second = loadfile_entry(&mpv, &args).expect("second playlist entry");
+        assert_ne!(
+            first, second,
+            "each request has a distinct entry, even for the same URL"
+        );
+    }
 
     #[test]
     fn ready_follows_file_loaded_restart_once() {
         let mut state = VideoReadyState::default();
-        let load_id = state.begin_transition(true);
-        state.start_file();
+        let load_id = state.begin_transition();
+        state.expect_entry(10);
+        state.start_file(10);
         assert_eq!(state.playback_restarted(), None);
         state.file_loaded();
         assert_eq!(state.playback_restarted(), Some(load_id));
         assert!(state.is_ready(load_id));
         assert!(!state.is_ready(load_id + 1));
         assert_eq!(state.playback_restarted(), None);
-        state.begin_transition(true);
+        state.begin_transition();
         assert!(!state.is_ready(load_id));
     }
 
     #[test]
-    fn new_transition_ignores_previous_file_events() {
+    fn new_transition_ignores_stale_events_and_skipped_loads() {
         let mut state = VideoReadyState::default();
-        state.begin_transition(true);
-        state.start_file();
+        state.begin_transition();
+        state.expect_entry(10);
+        state.start_file(10);
 
-        let current_load = state.begin_transition(true);
-        state.file_loaded();
+        state.begin_transition();
+        state.expect_entry(11); // mpv replaces this entry before it starts.
+        let current_load = state.begin_transition();
+        state.expect_entry(12);
+        state.file_loaded(); // A late event from entry 10.
         assert_eq!(state.playback_restarted(), None);
-
-        state.start_file();
+        state.start_file(12);
         state.file_loaded();
         assert_eq!(state.playback_restarted(), Some(current_load));
+        assert!(state.is_ready(current_load));
+    }
+
+    #[test]
+    fn readiness_follows_a_playlist_redirect() {
+        let mut state = VideoReadyState::default();
+        let load_id = state.begin_transition();
+        state.expect_entry(10);
+        state.start_file(10);
+        state.end_file(&libmpv2_sys::mpv_event_end_file {
+            reason: libmpv2::mpv_end_file_reason::Redirect,
+            error: 0,
+            playlist_entry_id: 10,
+            playlist_insert_id: 11,
+            playlist_insert_num_entries: 2,
+        });
+        state.start_file(11);
+        state.file_loaded();
+        assert_eq!(state.playback_restarted(), Some(load_id));
     }
 
     #[test]
     fn stop_never_becomes_ready() {
         let mut state = VideoReadyState::default();
-        state.begin_transition(false);
+        state.begin_transition();
+        state.expect_entry(10);
+        state.start_file(10);
+        state.begin_transition();
         state.file_loaded();
         assert_eq!(state.playback_restarted(), None);
     }

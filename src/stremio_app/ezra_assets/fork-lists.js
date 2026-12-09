@@ -207,6 +207,12 @@
     function previewListImport(current, saved) {
         const incoming = decodeLists(saved);
         const result = current.map(list => ({...list, items: [...list.items]}));
+        const restorePreferences = current.length === defaults.length && current.every((list, index) =>
+            list.id === defaults[index].id && list.name === defaults[index].name &&
+            list.home === undefined && list.items.length === 0);
+        const incomingIds = new Set(incoming.map(list => list.id));
+        const matched = new Set();
+        const names = new Set(result.map(list => list.name.trim().toLowerCase()));
         const rows = [];
         let conflicts = 0;
         for (const list of incoming) {
@@ -215,7 +221,9 @@
             let target = result.find(item => item.id === list.id);
             if (!target && !categoryIds.has(list.id)) {
                 const name = list.name.trim().toLowerCase();
-                target = result.find(item => !categoryIds.has(item.id) && item.name.trim().toLowerCase() === name);
+                // Reserve exact-ID matches across the whole backup, including entries processed later.
+                target = result.find(item => !incomingIds.has(item.id) && !matched.has(item.id) &&
+                    !categoryIds.has(item.id) && item.name.trim().toLowerCase() === name);
             }
             const members = new Set(target?.items ?? []);
             const otherCategory = categoryIds.has(list.id) && result.find(item => item.id !== list.id && categoryIds.has(item.id));
@@ -227,11 +235,29 @@
                 members.add(id);
                 added++;
             }
-            if (target) target.items = [...members];
-            else result.push({id: list.id, name: list.name.trim(), home: list.home !== false, items: [...members]});
-            if (added || !target) rows.push({name: target?.name ?? list.name.trim(), action: target ? 'Merge' : 'Add', added});
+            let name = target?.name ?? list.name.trim();
+            if (target) {
+                target.items = [...members];
+                matched.add(target.id);
+                if (restorePreferences && typeof list.home === 'boolean') target.home = list.home;
+            } else {
+                const base = name;
+                for (let count = 2; names.has(name.toLowerCase()); count++) {
+                    const suffix = ' (' + count + ')';
+                    name = base.slice(0, 60 - suffix.length).trimEnd() + suffix;
+                }
+                names.add(name.toLowerCase());
+                result.push({id: list.id, name, home: list.home !== false, items: [...members]});
+            }
+            if (added || !target) rows.push({name, action: target ? 'Merge' : 'Add', added});
         }
-        return {lists: result, rows, conflicts};
+        const preferencesChanged = restorePreferences && (incoming.some((list, index) =>
+            result[index]?.id !== list.id || (categoryIds.has(list.id) && list.home === false)));
+        if (restorePreferences) {
+            const order = new Map(incoming.map((list, index) => [list.id, index]));
+            result.sort((a, b) => order.get(a.id) - order.get(b.id));
+        }
+        return {lists: result, rows, conflicts, preferencesChanged};
     }
 
     function libraryRecords(uid, buckets) {
@@ -490,6 +516,8 @@
         const details = '#/detail/' + encodeURIComponent(item.type) + '/' + encodeURIComponent(item._id);
         const duration = Number(item.state?.duration);
         return {_id: item._id, name: item.name, type: item.type, poster: item.poster,
+            background: item.background, altPoster: item.altPoster, alternativePoster: item.alternativePoster,
+            posters: item.posters,
             posterShape: ['poster', 'landscape', 'square'].includes(item.posterShape) ? item.posterShape : 'poster',
             watched: Number(item.state?.timesWatched) > 0,
             progress: duration > 0 ? Math.min(100, Math.max(0, 100 * Number(item.state?.timeOffset) / duration || 0)) : 0,
@@ -651,12 +679,13 @@
                 h('input', {type: 'file', accept: '.json,application/json', disabled: busy, onChange: readFile}))),
         preview && h('div', {className: 'fork-list-management'},
             h('h3', null, 'Restore preview'),
-            h('p', null, 'Restoring adds to the lists on this device. Matching list IDs or names are merged.'),
+            h('p', null, 'Restoring adds to the lists on this device. List IDs take priority when matching lists.'),
             preview.rows.length ? h('ul', null, preview.rows.map((row, index) =>
                 h('li', {key: index}, row.action + ' ' + row.name + ' \u00b7 ' + row.added + ' new memberships'))) :
-                h('p', null, 'This backup has no new lists or memberships.'),
+                !preview.preferencesChanged && h('p', null, 'This backup has no new lists or memberships.'),
+            preview.preferencesChanged && h('p', null, 'Restore Home visibility and list order.'),
             preview.conflicts > 0 && h('p', null, 'Kept ' + preview.conflicts + ' conflicting manual category choices on this device.'),
-            h('button', {type: 'button', disabled: busy || !preview.rows.length, onClick: restore}, 'Restore lists')),
+            h('button', {type: 'button', disabled: busy || (!preview.rows.length && !preview.preferencesChanged), onClick: restore}, 'Restore lists')),
         error && h('p', {role: 'alert'}, error),
         message && h('p', {role: 'status'}, message),
         h('div', {className: 'fork-list-dialog-actions'},
@@ -944,10 +973,12 @@
                 throw new Error('Your saved lists are unavailable.');
             const revision = entry.record.revision;
             const preview = previewListImport(decodeLists(entry.record), saved);
-            return {rows: preview.rows, conflicts: preview.conflicts, apply: () => changeLists(uid, current => {
-                if (entry.record.revision !== revision) throw new Error('Your lists changed. Open the backup again to refresh the preview.');
-                current.splice(0, current.length, ...preview.lists);
-            })};
+            return {rows: preview.rows, conflicts: preview.conflicts, preferencesChanged: preview.preferencesChanged,
+                apply: () => changeLists(uid, current => {
+                    if (entry.record.revision !== revision)
+                        throw new Error('Your lists changed. Open the backup again to refresh the preview.');
+                    current.splice(0, current.length, ...preview.lists);
+                })};
         },
         hasListRoute() {
             const params = routeParams();

@@ -91,8 +91,9 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - Ctrl+Shift+C detects baked-in side bars when a dark scene obscures part of the picture edge.
-          - The crop preserves the full picture height when only side bars are present.
+          - Playback Tools applies the Default preset and keeps manual presets available after rapid source changes.
+          - Library restore keeps separate lists when a list name has been reused. Fresh installations restore list order and Home visibility.
+          - Recently watched Library titles use alternate artwork when a poster is missing or fails to load.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

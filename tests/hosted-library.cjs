@@ -75,12 +75,14 @@ const injected = ['next_episode.js','fork-lists.js','library_adapter.js','episod
                     state:{timesWatched:0},deepLinks:{metaDetailsVideos:'stremio:///detail/series/tt103'}},
             ];
             const savedOnly = {_id:'tt104',name:'Beta Movie',type:'movie',posterShape:'poster',
+                poster:'https://library-art.test/broken.svg',background:'https://library-art.test/recent.svg',
                 removed:false,temp:false,state:{timesWatched:0}};
             function seed() {
                 localStorage.setItem('profile', JSON.stringify(profile));
                 localStorage.setItem('stremio-fork-anime-imdb-index-v1', JSON.stringify({fetchedAt:Date.now(),ids:['tt99999999']}));
                 localStorage.setItem('library', JSON.stringify({uid:'fixture',
-                    items:Object.fromEntries([...movies, savedOnly].map(item=>[item._id,item]))}));
+                    items:Object.fromEntries(movies.map(item=>[item._id,item]))}));
+                localStorage.setItem('library_recent', JSON.stringify({uid:'fixture',items:{tt104:savedOnly}}));
             }
             (window.webpackChunkstremio ||= []).push([['fixture-layer'],{}, require => {
                 for (const [id,factory] of Object.entries(require.m)) {
@@ -128,6 +130,9 @@ const injected = ['next_episode.js','fork-lists.js','library_adapter.js','episod
         await page.waitForURL('**/*forkList=anime*');
         await page.getByText('Anime Two',{exact:true}).waitFor();
         await page.getByText('Zeta',{exact:true}).waitFor({state:'detached'});
+        await toolbar.getByText('Live Action',{exact:true}).click();
+        const recent = page.locator('[class*="meta-item-container-"]').filter({hasText:'Beta Movie'}).last();
+        await recent.locator('img[src="https://library-art.test/recent.svg"]').waitFor();
         const listChips = toolbar.locator('[class*="chips-"]').first();
         await listChips.getByText('All',{exact:true}).click();
         await page.waitForURL('**/*forkList=all*');

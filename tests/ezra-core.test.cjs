@@ -214,6 +214,39 @@ test('restores a renamed list by ID before considering a matching name', () => {
     assert.deepEqual(restored.rows, [{name:'Renamed', action:'Merge', added:1}]);
 });
 
+test('restore keeps distinct lists when an old name was reused', () => {
+    const current = decodeLists({version:1, lists:[{id:'first',name:'Weekend',items:['tt1']}]});
+    const first = {id:'first',name:'Favorites',items:['tt1','tt2']};
+    const second = {id:'second',name:'Weekend',items:['tt3']};
+    for (const lists of [[first,second], [second,first]]) {
+        const result = previewListImport(current, {version:1,lists}).lists;
+        assert.deepEqual(result.find(list => list.id === 'first').items, ['tt1','tt2']);
+        assert.deepEqual(result.find(list => list.id === 'second'),
+            {id:'second',name:'Weekend (2)',home:true,items:['tt3']});
+        const repeated = previewListImport(result, {version:1,lists});
+        assert.deepEqual(repeated.lists, result);
+        assert.deepEqual(repeated.rows, []);
+    }
+});
+
+test('a first restore honors Home visibility and list order, including preferences-only backups', () => {
+    const current = decodeLists(null);
+    const hidden = [...current].reverse().map(list => ({...list,home:false}));
+    const preferences = previewListImport(current, {version:1,lists:hidden});
+    assert.equal(preferences.preferencesChanged, true);
+    assert.deepEqual(preferences.rows, []);
+    assert.deepEqual(preferences.lists, hidden);
+
+    const custom = {id:'favorites',name:'Favorites',items:['tt1'],home:true};
+    const lists = [custom,...hidden];
+    const restored = previewListImport(current, {version:1,lists});
+    assert.deepEqual(restored.lists, lists);
+    const customized = current.map(list => ({...list,home:true}));
+    const merged = previewListImport(customized, {version:1,lists});
+    assert.equal(merged.preferencesChanged, false);
+    assert.deepEqual(merged.lists, [...customized,custom]);
+});
+
 test('only the requested playback shortcuts reach the player', () => {
     const sent = [];
     let down;

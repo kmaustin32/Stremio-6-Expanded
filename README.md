@@ -4,6 +4,12 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.2.18
+
+- Playback Tools starts the current video on Default and keeps manual presets available after rapid source changes.
+- Library backups keep separate lists when an older name was reused. A fresh installation restores list order and Home visibility.
+- Recently watched Library titles use alternate artwork or a show background when their poster is missing or fails to load.
+
 ## What's new in 5.2.17
 
 - **Ctrl+Shift+C** detects baked-in side bars even when a dark scene obscures part of the picture edge. The crop preserves the full picture height when only side bars are present.
@@ -77,7 +83,7 @@ Go to **Settings → Help and about** to see the installed Expanded version and 
 - Sort the active list by name, last watched, rating, or release date. **Watched** and **Not Watched** filter the selected list, and the movie and series filter works alongside those options.
 - Rating and release sorts use available title metadata, including public Cinemeta and Kitsu lookups. Kitsu ratings are put on the same 10-point scale. A known release year works when the full date is unavailable. Titles with no data for the selected sort stay at the end.
 - Anime and Live Action are filled automatically. Manual moves are saved, and you can choose which lists appear on Home.
-- Lists are saved on each device for each Stremio account. Use **Library → Back up lists** to export a JSON file with memberships, Home visibility, and manual category choices. On another device, sign in and open that file in the same dialog to preview and merge it with your lists. This backup covers Expanded lists and preferences for those lists.
+- Lists are saved on each device for each Stremio account. Use **Library → Back up lists** to export a JSON file with memberships, Home visibility, and manual category choices. On another device, sign in and open that file in the same dialog to preview the restore. A fresh Library restores Home visibility and list order. A Library with existing lists merges memberships and keeps its local preferences. This backup covers Expanded lists and preferences for those lists.
 
 ## Playback
 

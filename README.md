@@ -4,6 +4,10 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.2.17
+
+- **Ctrl+Shift+C** detects baked-in side bars even when a dark scene obscures part of the picture edge. The crop preserves the full picture height when only side bars are present.
+
 ## What's new in 5.2.16
 
 - **Ctrl+Shift+C** detects baked-in black bars whose edges have been softened by GPU video scaling. Ambient blur can then fill the space around the cropped picture. Videos without baked-in bars keep their original framing.

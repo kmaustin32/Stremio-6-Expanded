@@ -4,6 +4,10 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.2.15
+
+- **Ctrl+Shift+C** detects baked-in bars with faint grain while preserving dark picture detail. Detection also continues when mpv refreshes the current frame during slow playback. Seeking to another position still cancels the scan.
+
 ## What's new in 5.2.14
 
 - **Ctrl+Shift+C** detects baked-in bars on all four sides. Seeking while detection is running cancels the scan. A completed crop stays locked for the video.

@@ -91,8 +91,8 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - Ctrl+Shift+C handles baked-in bars on all four sides and cancels an in-progress detection when you seek.
-          - The Windows installer registers Expanded as an option for Stremio links, magnet links, and .torrent files while preserving current Windows defaults.
+          - Black-bar detection recognizes baked-in borders with faint grain while preserving dark picture detail.
+          - Refreshing the current frame during slow playback keeps detection running. Seeking to another position still cancels the scan.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

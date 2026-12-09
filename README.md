@@ -4,6 +4,10 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.2.16
+
+- **Ctrl+Shift+C** detects baked-in black bars whose edges have been softened by GPU video scaling. Ambient blur can then fill the space around the cropped picture. Videos without baked-in bars keep their original framing.
+
 ## What's new in 5.2.15
 
 - **Ctrl+Shift+C** detects baked-in bars with faint grain while preserving dark picture detail. Detection also continues when mpv refreshes the current frame during slow playback. Seeking to another position still cancels the scan.

@@ -26,6 +26,10 @@ def main():
         for name, source in {
             'bars': 'color=c=0x80A0C0:s=320x180:r=24:d=45,pad=320:240:0:30:black',
             'pillar': 'color=c=0x80A0C0:s=240x240:r=24:d=20,pad=320:240:40:0:black',
+            'scaled-pillar-transition': (
+                "color=s=320x240:r=24:d=20,geq=lum='if(between(X,40,279),"
+                "if(lt(X,42),if(lt(Y,96),224,16),175),16)':cb=128:cr=128"
+            ),
             'four-sided': 'color=c=0x80A0C0:s=168x180:r=24:d=20,pad=320:240:76:30:black',
             'four-sided-half': 'color=c=0x80A0C0:s=160x120:r=24:d=20,pad=320:240:80:60:black',
             'narrow-dark-picture': "color=s=168x240:r=24:d=20,geq=lum='if(between(Y,30,209),160,16+mod(floor(X/8)+floor(Y/3)+N,4))':cb=128:cr=128,pad=320:240:76:0:black",
@@ -224,6 +228,21 @@ def run(args, script, assets, ffmpeg, output):
             assert not prop('video-crop')
             command('vf', 'remove', '@playback-resize')
         print('PASS: crop and blur use the correct output coordinates after playback resizing')
+
+        # Interpolation exposes a partly bright line before the resized picture
+        # edge. It must not be treated as an obstruction inside the black bar.
+        command('vf', 'add', '@playback-resize:lavfi=[scale=640:480:flags=bilinear]')
+        load('scaled-pillar-transition')
+        wait(lambda: prop('video-out-params/w') == '640')
+        detect()
+        assert state() == 'locked' and prop('video-crop') == '478x480+81+0', prop('user-data/stremio-bar-detection')
+        load('dark-texture')
+        wait(lambda: prop('video-out-params/w') == '640')
+        detect()
+        assert state() in ['no-bars', 'uncertain'] and not prop('video-crop'), prop('user-data/stremio-bar-detection')
+        assert 'playback-resize' in prop('vf'), 'Detection must preserve the existing resize'
+        command('vf', 'remove', '@playback-resize')
+        print('PASS: scaled pillarbox transitions crop without removing scaled dark picture detail')
 
         if args.hardware:
             # Exercise the app's GPU-processing path: its output remains on the

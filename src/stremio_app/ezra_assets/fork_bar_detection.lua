@@ -166,7 +166,7 @@ local function is_black_grain(rows, last_row, histogram, count)
         math.abs(depth_sum / depth_pairs - expected) <= tolerance
 end
 
-local function picture_edge(frame, across_x, reverse, source_size, fraction)
+local function picture_edge(frame, across_x, reverse, source_size, fraction, candidate, scaled_transition)
     local depth = across_x and frame.h or frame.w
     local span = across_x and frame.w or frame.h
     local columns = math.min(64, span)
@@ -205,6 +205,14 @@ local function picture_edge(frame, across_x, reverse, source_size, fraction)
     local source_edge = math.floor(edge * source_size / depth + 0.5)
     if source_edge < 4 then return nil end
 
+    if candidate and source_edge > candidate and source_edge - candidate <= scaled_transition then
+        -- Scaling can spread the picture into the transition and delay the
+        -- first mostly bright line. Check the bar up to the measured edge.
+        local candidate_row = math.floor(candidate * depth / source_size + 0.5)
+        edge = math.min(edge, candidate_row)
+        source_edge = candidate
+    end
+
     -- Skip the last two lines of the bar. The transition can contain faint
     -- residue, which the independent cropdetect pass refines.
     local last_row = edge - 2
@@ -241,9 +249,16 @@ local function picture_edge(frame, across_x, reverse, source_size, fraction)
     return {depth = source_edge, logo_side = logo_side}
 end
 
+local function scaled_transition_pixels(output, input)
+    if input <= 0 or output <= input then return 0 end
+    -- Allow at most two decoded pixels of interpolation, capped at eight
+    -- filtered pixels so large scale factors cannot mask a wide transition.
+    return math.min(8, math.ceil(2 * output / input))
+end
+
 local function check_picture(r)
-    -- Read the unscaled frame in memory before GPU tone mapping or shaders can
-    -- flatten texture near black. Restore the screenshot option immediately.
+    -- Read the filtered frame at its own resolution, before the renderer's
+    -- tone mapping or shaders can flatten texture near black.
     -- This excludes VO crop, letterbox fill, subtitles and the player UI.
     local option = 'options/screenshot-sw'
     local previous_option = mp.get_property_native(option)
@@ -256,13 +271,17 @@ local function check_picture(r)
         frame.stride < frame.w * 4 or #frame.data < frame.stride * frame.h then
         return {}
     end
+    local right = r.frame_w - r.x - r.w
+    local bottom = r.frame_h - r.y - r.h
     local width_fraction = picture_fraction(r.x, r.w, r.frame_w)
     local height_fraction = picture_fraction(r.y, r.h, r.frame_h)
+    local x_transition = scaled_transition_pixels(r.frame_w, mp.get_property_number('video-params/w', 0))
+    local y_transition = scaled_transition_pixels(r.frame_h, mp.get_property_number('video-params/h', 0))
     return {
-        left = picture_edge(frame, false, false, r.frame_w, height_fraction),
-        right = picture_edge(frame, false, true, r.frame_w, height_fraction),
-        top = picture_edge(frame, true, false, r.frame_h, width_fraction),
-        bottom = picture_edge(frame, true, true, r.frame_h, width_fraction),
+        left = picture_edge(frame, false, false, r.frame_w, height_fraction, width_fraction and r.x, x_transition),
+        right = picture_edge(frame, false, true, r.frame_w, height_fraction, width_fraction and right, x_transition),
+        top = picture_edge(frame, true, false, r.frame_h, width_fraction, height_fraction and r.y, y_transition),
+        bottom = picture_edge(frame, true, true, r.frame_h, width_fraction, height_fraction and bottom, y_transition),
     }
 end
 

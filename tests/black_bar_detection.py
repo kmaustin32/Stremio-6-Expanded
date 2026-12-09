@@ -39,12 +39,18 @@ def main():
             'corner-logo': 'color=c=0x80A0C0:s=320x180:r=24:d=20,pad=320:240:0:30:black,drawbox=x=12:y=4:w=30:h=12:color=white:t=fill',
             'centered-text': 'color=c=0x80A0C0:s=320x180:r=24:d=20,pad=320:240:0:30:black,drawbox=x=139:y=221:w=42:h=7:color=white:t=fill',
             'dark-texture': "color=s=320x240:r=24:d=20,geq=lum='if(between(Y,30,209),160,16+mod(floor(X/8)+floor(Y/3)+N,4))':cb=128:cr=128",
+            'grain-in-letterbox': "color=s=320x240:r=24:d=20,geq=lum='if(between(Y,30,209),160,16+floor(6*random(1)))':cb=128:cr=128",
+            'grain-in-pillarbox': "color=s=320x240:r=24:d=20,geq=lum='if(between(X,40,279),160,16+floor(6*random(1)))':cb=128:cr=128",
+            'grain-with-picture-detail': "color=s=320x240:r=24:d=20,geq=lum='if(between(Y,30,209),160,16+3*mod(floor(X/8)+floor(Y/3),2)+floor(3*random(1)))':cb=128:cr=128",
+            'grain-pattern-detail': "color=s=320x240:r=24:d=20,geq=lum='if(between(Y,30,209),160,16+5*mod(floor(X/5)+Y,2))':cb=128:cr=128",
             'soft': "color=s=320x240:r=4:d=20,geq=lum='128+18*sin(X*0.9)':cb=128:cr=128",
             'detail1080': "color=s=1920x1080:r=4:d=0.25,geq=lum='128+18*sin(X*0.45)':cb=128:cr=128,loop=loop=79:size=1:start=0",
         }.items():
+            # Preserve low-amplitude test grain through encoding.
+            encoding = ['-crf', '0'] if name.startswith('grain-') else []
             subprocess.run([ffmpeg, '-hide_banner', '-loglevel', 'error', '-y',
                             '-f', 'lavfi', '-i', source, '-c:v', 'libx264',
-                            '-preset', 'ultrafast', str(output / f'{name}.mp4')],
+                            '-preset', 'ultrafast', *encoding, str(output / f'{name}.mp4')],
                            check=True, creationflags=subprocess.CREATE_NO_WINDOW)
         run(args, script, assets, ffmpeg, output)
 
@@ -249,7 +255,8 @@ def run(args, script, assets, ffmpeg, output):
             print('PASS: GPU on/off retains framing, 8/10-bit output, decoder and filter preservation')
             setprop('hwdec', 'no')
 
-        for name in ['full', 'dark', 'uneven', 'full-faint-edges', 'dark-texture', 'centered-text']:
+        for name in ['full', 'dark', 'uneven', 'full-faint-edges', 'dark-texture', 'centered-text',
+                     'grain-with-picture-detail', 'grain-pattern-detail']:
             load(name)
             detect()
             assert state() in ['no-bars', 'uncertain'] and not prop('video-crop'), name
@@ -261,6 +268,22 @@ def run(args, script, assets, ffmpeg, output):
         assert prop('glsl-shaders') == str(assets / 'shaders/FSR.glsl')
         setprop('glsl-shaders', '')
         print('PASS: remove a small corner logo with the bars, preserve bright centered marks and near-black picture texture')
+
+        for name, crop in [('grain-in-letterbox', '320x178+0+31'), ('grain-in-pillarbox', '238x240+41+0')]:
+            load(name)
+            detect()
+            assert state() == 'locked' and prop('video-crop') == crop, (name, prop('user-data/stremio-bar-detection'))
+            check_blurred_frame()
+        print('PASS: crop both bar orientations with low-level grain and retain structured dark picture detail')
+
+        load('low-frame-rate')
+        setprop('speed', '0.4')
+        position = float(prop('time-pos'))
+        wait(lambda: float(prop('time-pos') or 0) > position)
+        detect()
+        assert state() == 'locked' and prop('video-crop') == '320x178+0+31', prop('user-data/stremio-bar-detection')
+        setprop('speed', '1')
+        print('PASS: an mpv refresh seek at the current frame does not cancel slow playback detection')
 
         load('low-frame-rate')
         setprop('speed', '0.05')

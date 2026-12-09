@@ -7,7 +7,7 @@ local label = 'stremio-fork-black-bars'
 local max_detection_seconds = 16
 local timer, started, baseline_crop, locked_crop, locked_geometry
 local last_time, stable_since, previous, samples
-local edge_candidate, download_format
+local edge_candidate, download_format, refresh_position
 
 local function status(state, message)
     mp.set_property_native('user-data/stremio-bar-detection', {
@@ -18,6 +18,7 @@ end
 
 local function stop_sampling()
     if timer then timer:kill(); timer = nil end
+    refresh_position = nil
     for _, filter in ipairs(mp.get_property_native('vf', {})) do
         if filter.label == label then
             mp.commandv('no-osd', 'vf', 'remove', '@' .. label)
@@ -32,12 +33,25 @@ local function cancel_sampling()
     status('cancelled', 'Black-bar detection cancelled: picture unchanged.')
 end
 
-local function detector_filter(limit)
+local function on_seek()
+    if not timer then return end
+    local expected = refresh_position
+    refresh_position = nil
+    local position = mp.get_property_number('time-pos')
+    if expected and position and math.abs(position - expected) < 0.002 then return end
+    cancel_sampling()
+end
+
+local function install_detector_filter(limit)
     -- GPU processing can produce hardware frames even with a copy-back decoder.
     -- Download only while sampling, after the existing filters, and keep the
     -- selected decoder and processing pipeline intact.
     local download = download_format ~= '' and ('hwdownload,format=' .. download_format .. ',') or ''
-    return '@' .. label .. ':lavfi=[' .. download .. 'cropdetect=limit=' .. limit .. '/255:round=2:reset=0]'
+    local filter = '@' .. label .. ':lavfi=[' .. download .. 'cropdetect=limit=' .. limit .. '/255:round=2:reset=0]'
+    -- mpv can refresh a held frame by seeking to its current timestamp when
+    -- the filter chain changes. A jump to a different position still cancels.
+    refresh_position = mp.get_property_number('time-pos')
+    return mp.commandv('no-osd', 'vf', 'add', filter)
 end
 
 local function reset_crop()
@@ -115,6 +129,43 @@ local function picture_fraction(start, size, full)
     end
 end
 
+local function is_black_grain(rows, last_row, histogram, count)
+    if count < 256 then return false end
+    local sum, squared = 0, 0
+    for level, frequency in pairs(histogram) do
+        if level > 10 then return false end
+        sum = sum + level * frequency
+        squared = squared + level * level * frequency
+    end
+    local variance = squared / count - (sum / count)^2
+    local across_sum, across_pairs, depth_sum, depth_pairs = 0, 0, 0, 0
+    for line = 1, last_row do
+        local row = rows[line]
+        local next_row = line < last_row and rows[line + 1]
+        for column, level in ipairs(row) do
+            if level <= 10 then
+                local across = row[column + 1]
+                local deeper = next_row and next_row[column]
+                if across and across <= 10 then
+                    across_sum = across_sum + (across - level)^2
+                    across_pairs = across_pairs + 1
+                end
+                if deeper and deeper <= 10 then
+                    depth_sum = depth_sum + (deeper - level)^2
+                    depth_pairs = depth_pairs + 1
+                end
+            end
+        end
+    end
+    -- Uncorrelated grain has a mean squared difference close to twice its
+    -- variance. Dark picture structure can be smoother or more regularly
+    -- alternating than noise, so check both sides of that expected value.
+    local expected, tolerance = 2 * variance, 0.4 * variance
+    return across_pairs > 0 and depth_pairs > 0 and
+        math.abs(across_sum / across_pairs - expected) <= tolerance and
+        math.abs(depth_sum / depth_pairs - expected) <= tolerance
+end
+
 local function picture_edge(frame, across_x, reverse, source_size, fraction)
     local depth = across_x and frame.h or frame.w
     local span = across_x and frame.w or frame.h
@@ -123,11 +174,7 @@ local function picture_edge(frame, across_x, reverse, source_size, fraction)
     -- inside the picture. Allow for those bars only when cropdetect found a
     -- balanced pair, and still check the whole line for near-black detail.
     local bright_pixels = fraction and math.min(columns * 0.55, columns * fraction - 1) or columns * 0.55
-    local histogram = {}
-    local logo_left, logo_right, logo_top, logo_bottom = columns, 0, depth, -1
-    local dark_count, bright_rows = 0, 0
-    -- Keep the last two lines out of the flatness check. The transition can
-    -- contain faint residue, which the independent cropdetect pass refines.
+    local bright_rows = 0
     local rows = {}
     local edge
     for d = 0, math.min(depth - 1, math.floor(depth * 0.27) + 2) do
@@ -152,29 +199,37 @@ local function picture_edge(frame, across_x, reverse, source_size, fraction)
         else
             bright_rows = 0
         end
-        rows[d % 5] = values
-        if d >= 4 then
-            for i, value in ipairs(rows[(d - 4) % 5]) do
-                if value < 24 then
-                    histogram[value] = (histogram[value] or 0) + 1
-                    dark_count = dark_count + 1
-                else
-                    logo_left, logo_right = math.min(logo_left, i), math.max(logo_right, i)
-                    logo_top = math.min(logo_top, d - 4)
-                    logo_bottom = d - 4
-                end
+        rows[d + 1] = values
+    end
+    if not edge then return nil end
+    local source_edge = math.floor(edge * source_size / depth + 0.5)
+    if source_edge < 4 then return nil end
+
+    -- Skip the last two lines of the bar. The transition can contain faint
+    -- residue, which the independent cropdetect pass refines.
+    local last_row = edge - 2
+    local histogram, dark_count = {}, 0
+    local logo_left, logo_right, logo_top, logo_bottom = columns, 0, depth, -1
+    for line = 1, last_row do
+        for i, value in ipairs(rows[line]) do
+            if value < 24 then
+                histogram[value] = (histogram[value] or 0) + 1
+                dark_count = dark_count + 1
+            else
+                logo_left, logo_right = math.min(logo_left, i), math.max(logo_right, i)
+                logo_top = math.min(logo_top, line - 1)
+                logo_bottom = line - 1
             end
         end
     end
-    if not edge or dark_count == 0 then return nil end
-    local source_edge = math.floor(edge * source_size / depth + 0.5)
-    if source_edge < 4 then return nil end
+    if dark_count == 0 then return nil end
     local flat_count, black_level = 0, 0
     for value = 0, 23 do
         local count = (histogram[value - 1] or 0) + (histogram[value] or 0) + (histogram[value + 1] or 0)
         if count > flat_count then flat_count, black_level = count, value end
     end
-    if black_level > 18 or flat_count < dark_count * 0.92 then return nil end
+    if black_level > 18 or (flat_count < dark_count * 0.92 and
+        not is_black_grain(rows, last_row, histogram, dark_count)) then return nil end
     local logo_side
     if logo_bottom >= 0 then
         if logo_right - logo_left + 1 > columns * 0.20 or
@@ -293,7 +348,8 @@ local function sample()
         status('uncertain', 'Black bars uncertain: picture unchanged. Try a brighter scene.')
         return
     end
-    if not position or mp.get_property_native('paused-for-cache') then return end
+    if not position or mp.get_property_native('paused-for-cache') or mp.get_property_native('seeking') then return end
+    if refresh_position and position > refresh_position + 0.002 then refresh_position = nil end
     if not last_time or position > last_time + 0.01 then
         local r = rectangle(mp.get_property_native('vf-metadata/' .. label))
         if r then
@@ -325,7 +381,7 @@ local function sample()
                 end
                 -- Measure the conservative baseline independently. Replacing our
                 -- labelled filter retains unrelated filters and resets metadata.
-                if not mp.commandv('no-osd', 'vf', 'add', detector_filter(limit)) then
+                if not install_detector_filter(limit) then
                     stop_sampling()
                     status('error', 'Black-bar detection unavailable: picture unchanged.')
                     return
@@ -363,7 +419,7 @@ local function detect()
     download_format = mp.get_property('video-out-params/hw-pixelformat', '')
     -- Accumulate the largest bright picture across frames, rather than crop to
     -- a single dark frame. Remove this labelled filter when sampling finishes.
-    local ok = mp.commandv('no-osd', 'vf', 'add', detector_filter(32))
+    local ok = install_detector_filter(32)
     if not ok then
         stop_sampling()
         status('error', 'Black-bar detection unavailable: picture unchanged.')
@@ -379,7 +435,7 @@ end
 
 mp.register_script_message('detect', detect)
 mp.add_key_binding('Ctrl+Shift+c', 'detect-black-bars', detect)
-mp.register_event('seek', cancel_sampling)
+mp.register_event('seek', on_seek)
 mp.register_event('video-reconfig', resize_locked_crop)
 mp.register_event('start-file', function() reset_crop(); baseline_crop = nil; status('idle') end)
 mp.register_event('end-file', function() reset_crop(); baseline_crop = nil; status('idle') end)

@@ -127,4 +127,6 @@ Home and Library posters, episode details, the player episode panel, and next-ep
 
 On Windows with Rust, MSVC build tools, and Inno Setup, run `./build.ps1` to produce the installer, portable ZIP, and SHA-256 checksums in `preview-output`. Release CI tests the Windows package and checks Library, artwork, and playback controls against the hosted Stremio interface.
 
-Official shell updates and hosted interface updates follow separate release cycles. See [upstream integration and compatibility checks](docs/UPSTREAM.md) before merging an official shell update.
+Follow the [step-by-step maintenance guide](docs/MAINTENANCE.md) to merge official shell updates, test the fork, and publish a stable Windows release.
+
+Official shell updates and hosted interface updates follow separate release cycles. See [upstream integration and compatibility checks](docs/UPSTREAM.md) for the details behind the maintenance workflow.

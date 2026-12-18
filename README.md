@@ -4,6 +4,10 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.3.2
+
+- Black-bar detection crops up to three source pixels inside each confirmed edge to cut away thin dark lines. Tested with Ambient Blur, FSR, and Anime4K on the 5.3.0 player.
+
 ## What's new in 5.3.0
 
 This release brings in the official Windows shell through **5.0.31** and updates the bundled streaming server to **4.24.0**.

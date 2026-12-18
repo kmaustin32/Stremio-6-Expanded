@@ -320,6 +320,15 @@ local function confirmed_axis(start, size, refined_start, refined_size, full, le
     return 0, full
 end
 
+local function inset_confirmed_edges(start, size, full, decoded_size)
+    if size == full then return start, size end
+    -- Leave three decoded pixels inside each confirmed edge, including when
+    -- a GPU filter has resized the frame. Retain at least half the frame.
+    local source_size = decoded_size > 0 and decoded_size or full
+    local inset = math.min(math.ceil(3 * full / source_size), math.floor((size - full * 0.5) / 2))
+    return start + inset, size - 2 * inset
+end
+
 local function finish(r)
     -- The detector runs at the end of the filter chain, in the same pixel
     -- coordinates that the VO uses for video-crop. Keep those dimensions before
@@ -341,12 +350,9 @@ local function finish(r)
         status('no-bars', 'No clear black bars: picture unchanged.')
         return
     end
-    -- Shader upscalers run before the VO crop and can sample the encoded black
-    -- pixels immediately outside it. Exclude one source pixel at confirmed bar
-    -- boundaries, including when shaders are enabled later in the video. This
-    -- keeps framing locked and retains unbarred axes completely intact.
-    if horizontal and r.w - 2 >= width * 0.5 then r.x = r.x + 1; r.w = r.w - 2 end
-    if vertical and r.h - 2 >= height * 0.5 then r.y = r.y + 1; r.h = r.h - 2 end
+    -- Allow for thin encoded seams and upscalers sampling outside the crop.
+    r.x, r.w = inset_confirmed_edges(r.x, r.w, width, mp.get_property_number('video-params/w', width))
+    r.y, r.h = inset_confirmed_edges(r.y, r.h, height, mp.get_property_number('video-params/h', height))
     local crop = string.format('%dx%d+%d+%d', r.w, r.h, r.x, r.y)
     local ok = mp.set_property('file-local-options/video-crop', crop)
     if not ok then

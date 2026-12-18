@@ -26,6 +26,14 @@ def main():
         for name, source in {
             'bars': 'color=c=0x80A0C0:s=320x180:r=24:d=45,pad=320:240:0:30:black',
             'pillar': 'color=c=0x80A0C0:s=240x240:r=24:d=20,pad=320:240:40:0:black',
+            'faint-seam': (
+                "color=s=320x240:r=24:d=20,geq=lum='if(between(X,42,277),145,"
+                "if(between(X,40,279),34,16))':cb=128:cr=128"
+            ),
+            'shifting-bars': (
+                "color=s=320x240:r=24:d=20,geq=lum='if(between(X,40+2*gte(T,10),"
+                "279-2*gte(T,10)),145,16)':cb=128:cr=128"
+            ),
             'scaled-pillar-transition': (
                 "color=s=320x240:r=24:d=20,geq=lum='if(between(X,40,279),"
                 "if(lt(X,42),if(lt(Y,96),224,16),175),16)':cb=128:cr=128"
@@ -55,7 +63,7 @@ def main():
             'detail1080': "color=s=1920x1080:r=4:d=0.25,geq=lum='128+18*sin(X*0.45)':cb=128:cr=128,loop=loop=79:size=1:start=0",
         }.items():
             # Preserve low-amplitude test grain through encoding.
-            encoding = ['-crf', '0'] if name.startswith('grain-') else []
+            encoding = ['-crf', '0'] if name.startswith('grain-') or name in ('faint-seam', 'shifting-bars') else []
             subprocess.run([ffmpeg, '-hide_banner', '-loglevel', 'error', '-y',
                             '-f', 'lavfi', '-i', source, '-c:v', 'libx264',
                             '-preset', 'ultrafast', *encoding, str(output / f'{name}.mp4')],
@@ -143,7 +151,6 @@ def run(args, script, assets, ffmpeg, output):
         assert 'stremio-fork-black-bars' not in prop('vf'), 'Remove only the temporary detector'
 
     def check_blurred_frame():
-        picture = output / 'blur.png'
         command('show-text', '')
         setprop('osd-level', 0)
         setprop('border-background', 'blur')
@@ -154,19 +161,22 @@ def run(args, script, assets, ffmpeg, output):
                  prop('video-out-params/crop-y') == str(y) and
                  prop('video-out-params/crop-w') == str(width) and
                  prop('video-out-params/crop-h') == str(height))
-        pump(0.5)
+        pump(0.6)
+        picture = output / 'blur.png'
         command('screenshot-to-file', picture, 'window')
         pixels = subprocess.check_output([ffmpeg, '-hide_banner', '-loglevel', 'error',
             '-i', str(picture), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
             creationflags=subprocess.CREATE_NO_WINDOW)
-        # Check the interior across both picture and blur, including the join.
-        for x in [100, 400, 700]:
-            for y in range(15, 585):
-                green = pixels[(y * 800 + x) * 3 + 1]
-                if green < 130:
-                    shutil.copyfile(picture, Path(args.dll).resolve().parent / 'detector-failure.png')
-                    print({key: prop(key) for key in ['vf', 'video-crop', 'video-out-params', 'time-pos', 'pause']}, flush=True)
-                assert green >= 130, f'A black bar or seam remains at ({x}, {y}): green={green}'
+        # Measure across the join on both axes. A horizontal scan catches
+        # thin vertical lines that fixed columns can miss.
+        points = [(x, y) for x in (100, 400, 700) for y in range(15, 585)]
+        points.extend((x, 300) for x in range(15, 785))
+        for x, y in points:
+            green = pixels[(y * 800 + x) * 3 + 1]
+            if green < 130:
+                shutil.copyfile(picture, Path(args.dll).resolve().parent / 'detector-failure.png')
+                print({key: prop(key) for key in ['vf', 'video-crop', 'video-out-params', 'time-pos', 'pause']}, flush=True)
+            assert green >= 130, f'A black bar or seam remains at ({x}, {y}): green={green}'
 
     try:
         settings = {'config': 'no', 'load-scripts': 'no', 'terminal': 'no', 'ao': 'null',
@@ -187,7 +197,7 @@ def run(args, script, assets, ffmpeg, output):
             assert decoder not in ['', 'no'], 'Hardware test requires an available hardware decoder'
         print(f'Testing {prop("mpv-version")} with decoder {decoder}', flush=True)
         detect()
-        assert state() == 'locked' and prop('video-crop') == '320x178+0+31'
+        assert state() == 'locked' and prop('video-crop') == '320x174+0+33'
         assert prop('border-background') == 'color', 'Detection must leave blur under user control'
         assert prop('screenshot-sw') == 'no', 'Preserve the screenshot setting'
         assert prop('hwdec') == ('auto' if args.hardware else 'no')
@@ -203,8 +213,8 @@ def run(args, script, assets, ffmpeg, output):
         # round trips. Derive the expected edges from the original rectangle.
         for width, height in [(640, 480), (160, 120), (320, 240), (640, 480), (320, 240)]:
             command('vf', 'add', f'@playback-resize:lavfi=[scale={width}:{height}:flags=neighbor]')
-            top = math.ceil(31 * height / 240)
-            bottom = math.floor(209 * height / 240)
+            top = math.ceil(33 * height / 240)
+            bottom = math.floor(207 * height / 240)
             expected = f'{width}x{bottom - top}+0+{top}'
             wait(lambda: prop('video-out-params/w') == str(width) and
                  prop('video-crop') == expected and state() == 'locked', timeout=20)
@@ -240,7 +250,7 @@ def run(args, script, assets, ffmpeg, output):
             load(name)
             wait(lambda: prop('video-out-params/w') == '640')
             detect()
-            assert state() == 'locked' and prop('video-crop') == '478x480+81+0', (
+            assert state() == 'locked' and prop('video-crop') == '468x480+86+0', (
                 name, prop('user-data/stremio-bar-detection')
             )
         load('dark-texture')
@@ -268,7 +278,7 @@ def run(args, script, assets, ffmpeg, output):
                 original = prop('video-crop')
                 command('vf', 'remove', '@gpu-processing')
                 wait(lambda: prop('video-out-params/w') == '320' and
-                     prop('video-crop') == '320x178+0+31' and state() == 'locked')
+                     prop('video-crop') == '320x174+0+33' and state() == 'locked')
                 check_blurred_frame()
                 command('vf', 'add', '@gpu-processing:d3d11vpp=scale=2' + format_option)
                 wait(lambda: prop('video-out-params/w') == '640' and
@@ -289,13 +299,13 @@ def run(args, script, assets, ffmpeg, output):
         load('corner-logo')
         setprop('glsl-shaders', str(assets / 'shaders/FSR.glsl'))
         detect()
-        assert state() == 'locked' and prop('video-crop') == '320x178+0+31', prop('user-data/stremio-bar-detection')
+        assert state() == 'locked' and prop('video-crop') == '320x174+0+33', prop('user-data/stremio-bar-detection')
         check_blurred_frame()
         assert prop('glsl-shaders') == str(assets / 'shaders/FSR.glsl')
         setprop('glsl-shaders', '')
         print('PASS: remove a small corner logo with the bars, preserve bright centered marks and near-black picture texture')
 
-        for name, crop in [('grain-in-letterbox', '320x178+0+31'), ('grain-in-pillarbox', '238x240+41+0')]:
+        for name, crop in [('grain-in-letterbox', '320x174+0+33'), ('grain-in-pillarbox', '234x240+43+0')]:
             load(name)
             detect()
             assert state() == 'locked' and prop('video-crop') == crop, (name, prop('user-data/stremio-bar-detection'))
@@ -307,7 +317,7 @@ def run(args, script, assets, ffmpeg, output):
         position = float(prop('time-pos'))
         wait(lambda: float(prop('time-pos') or 0) > position)
         detect()
-        assert state() == 'locked' and prop('video-crop') == '320x178+0+31', prop('user-data/stremio-bar-detection')
+        assert state() == 'locked' and prop('video-crop') == '320x174+0+33', prop('user-data/stremio-bar-detection')
         setprop('speed', '1')
         print('PASS: an mpv refresh seek at the current frame does not cancel slow playback detection')
 
@@ -319,7 +329,7 @@ def run(args, script, assets, ffmpeg, output):
         assert state() == 'detecting' and not prop('video-crop')
         setprop('speed', '0.5')
         wait(lambda: state() != 'detecting', timeout=18)
-        assert state() == 'locked' and prop('video-crop') == '320x178+0+31', prop('user-data/stremio-bar-detection')
+        assert state() == 'locked' and prop('video-crop') == '320x174+0+33', prop('user-data/stremio-bar-detection')
         assert 'stremio-fork-black-bars' not in prop('vf')
         setprop('speed', '1')
         print('PASS: detection survives a delay in fresh frames and finishes at two frames per second')
@@ -339,15 +349,33 @@ def run(args, script, assets, ffmpeg, output):
         command('vf', 'remove', '@playback-resize')
         load('pillar')
         detect()
-        assert state() == 'locked' and prop('video-crop') == '238x240+41+0'
+        assert state() == 'locked' and prop('video-crop') == '234x240+43+0'
         check_blurred_frame()
+        for name in ['faint-seam', 'shifting-bars']:
+            load(name)
+            detect()
+            assert state() == 'locked' and prop('video-crop') == '234x240+43+0'
+            if name == 'shifting-bars':
+                command('seek', '12', 'absolute+exact')
+                wait(lambda: float(prop('time-pos') or 0) >= 12 and prop('seeking') == 'no')
+            check_blurred_frame()
+            for shaders in [
+                ('FSR.glsl',),
+                ('Anime4K_Clamp_Highlights.glsl', 'Anime4K_Restore_CNN_M.glsl', 'Anime4K_Upscale_CNN_x2_M.glsl'),
+            ]:
+                for shader in shaders:
+                    command('change-list', 'glsl-shaders', 'append', assets / 'shaders' / shader)
+                check_blurred_frame()
+                setprop('glsl-shaders', '')
+        print('PASS: side seams and small bar shifts with upscaling off, FSR, and Anime4K')
+
         for name in ['anamorphic', 'faint']:
             load(name)
             detect()
             assert state() == 'locked', prop('user-data/stremio-bar-detection')
             check_blurred_frame()
 
-        for name, expected in [('four-sided', '166x178+77+31'), ('four-sided-half', '160x120+80+60')]:
+        for name, expected in [('four-sided', '162x174+79+33'), ('four-sided-half', '160x120+80+60')]:
             load(name)
             detect()
             assert state() == 'locked' and prop('video-crop') == expected, (name, prop('user-data/stremio-bar-detection'))
@@ -360,7 +388,7 @@ def run(args, script, assets, ffmpeg, output):
 
         load('narrow-dark-picture')
         detect()
-        assert state() == 'locked' and prop('video-crop') == '166x240+77+0', prop('user-data/stremio-bar-detection')
+        assert state() == 'locked' and prop('video-crop') == '162x240+79+0', prop('user-data/stremio-bar-detection')
 
         load('bars')
         prior_crop = '320x210+0+15'

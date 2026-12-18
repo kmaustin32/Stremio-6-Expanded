@@ -1,18 +1,20 @@
 (() => {
     'use strict';
     function patch(source) {
-        const gates = [...source.matchAll(/null!==(\w+)&&!(\w+)&&(\w+)\.bingeWatching&&\3\.nextVideoNotificationDuration>0/g)];
+        // Minified JavaScript identifiers can contain "$". Compare captures literally.
+        const gates = [...source.matchAll(/null!==([\w$]+)&&!([\w$]+)&&([\w$]+)\.bingeWatching&&\3\.nextVideoNotificationDuration>0/g)];
         if (gates.length !== 1) throw Error('Unrecognized next-episode visibility contract');
         const [gate,next,dismissed,settings] = gates[0];
-        const live = new RegExp(`nextVideo:${next},isEpg:(\\w+),onDismiss:`).exec(source)?.[1];
-        if (!live) throw Error('Unrecognized next-episode live-TV contract');
-        const outro = `${settings}.bingeWatching&&null!==`;
-        const suppression = new RegExp(`${outro}(\\w+)\\.nextVideo\\|\\|${dismissed}`);
-        const matches = [...source.matchAll(new RegExp(suppression.source,'g'))];
+        const prompts = [...source.matchAll(/nextVideo:([\w$]+),isEpg:([\w$]+),onDismiss:/g)]
+            .filter(match => match[1] === next);
+        if (prompts.length !== 1) throw Error('Unrecognized next-episode live-TV contract');
+        const live = prompts[0][2];
+        const matches = [...source.matchAll(/([\w$]+)\.bingeWatching&&null!==([\w$]+)\.nextVideo\|\|([\w$]+)/g)]
+            .filter(match => match[1] === settings && match[3] === dismissed);
         if (matches.length !== 1) throw Error('Unrecognized outro/popup overlap contract');
-        source = source.replace(gate,`null!==${next}&&!${dismissed}&&(!${live}||${settings}.bingeWatching)&&${settings}.nextVideoNotificationDuration>0`);
-        const replacement = `(${settings}.bingeWatching||${settings}.nextVideoNotificationDuration>0)&&null!==${matches[0][1]}.nextVideo||${dismissed}`;
-        source = source.replace(matches[0][0],replacement);
+        source = source.replace(gate,()=>`null!==${next}&&!${dismissed}&&(!${live}||${settings}.bingeWatching)&&${settings}.nextVideoNotificationDuration>0`);
+        const replacement = `(${settings}.bingeWatching||${settings}.nextVideoNotificationDuration>0)&&null!==${matches[0][2]}.nextVideo||${dismissed}`;
+        source = source.replace(matches[0][0],()=>replacement);
         const position = source.indexOf(replacement);
         const effect = source.lastIndexOf('.useEffect(function',position);
         const deps = source.indexOf('},[',position);
@@ -21,7 +23,7 @@
         const original = source.slice(deps,end);
         if (!original.includes(`${settings}.bingeWatching`)) throw Error('Missing outro settings dependency');
         source = source.slice(0,deps)+original.replace(`${settings}.bingeWatching`,
-            `${settings}.bingeWatching,${settings}.nextVideoNotificationDuration`)+source.slice(end);
+            () => `${settings}.bingeWatching,${settings}.nextVideoNotificationDuration`)+source.slice(end);
         return source;
     }
     function install(factories) {

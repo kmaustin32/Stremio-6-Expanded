@@ -61,6 +61,10 @@ async function assertInsetFocus(control, accent) {
     try {
         const page = await browser.newPage({viewport:{width:1280,height:720}});
         page.setDefaultTimeout(15000);
+        // A hosted event announcement can cover the first navigation click in a fresh profile.
+        await page.addLocatorHandler(page.locator('.modals-container [class*="event-modal-"]'), async () => {
+            await page.keyboard.press('Escape');
+        });
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
         await page.route('https://expanded-fixture.test/**', route => route.fulfill({status:404,body:'synthetic fixture'}));

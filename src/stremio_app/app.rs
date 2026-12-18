@@ -5,9 +5,7 @@ use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
     io::Read,
-    os::windows::process::CommandExt,
-    path::{Path, PathBuf},
-    process::{self, Command},
+    path::Path,
     str,
     sync::{Arc, Mutex},
     thread, time,
@@ -15,12 +13,9 @@ use std::{
 use url::Url;
 use winapi::{
     shared::windef::RECT,
-    um::{
-        winbase::CREATE_BREAKAWAY_FROM_JOB,
-        winuser::{
-            GetDpiForWindow, GetWindowLongA, SetWindowPos, GWL_STYLE, SWP_NOACTIVATE, SWP_NOZORDER,
-            WM_DPICHANGED, WS_CAPTION, WS_EX_TOPMOST,
-        },
+    um::winuser::{
+        GetDpiForWindow, GetWindowLongA, SetWindowPos, GWL_STYLE, SWP_NOACTIVATE, SWP_NOZORDER,
+        WM_DPICHANGED, WS_CAPTION, WS_EX_TOPMOST,
     },
 };
 
@@ -36,13 +31,13 @@ use crate::stremio_app::{
     stremio_wevbiew::WebView,
     systray::SystemTray,
     updater,
-    window_helper::WindowStyle,
+    window_helper::{mini_player_min_size, WindowStyle},
     window_settings::WindowSettings,
     PipeServer,
 };
 
-use super::discord::DiscordRpc;
 use super::stremio_server::{ServerEvent, StremioServer};
+use super::{audio_output::AudioOutput, discord::DiscordRpc};
 
 const WEBUI_RETRY_DELAYS_SECS: [u64; 2] = [2, 5];
 const WEBUI_READY_TIMEOUT_SECS: u64 = 30;
@@ -81,8 +76,9 @@ pub struct MainWindow {
     pub autoupdater_endpoint: Option<Url>,
     pub force_update: bool,
     pub release_candidate: bool,
-    pub autoupdater_setup_file: Arc<Mutex<Option<PathBuf>>>,
     pub requested_fullscreen: Arc<Mutex<Option<bool>>>,
+    pub requested_mini_player: Arc<Mutex<Option<bool>>>,
+    pub mini_player_active: Cell<bool>,
     pub requested_cache_directory: Arc<Mutex<Option<CacheDirectoryRequest>>>,
     pub requested_mpv_config: Arc<Mutex<Option<u64>>>,
     pub requested_interface_scale: Arc<Mutex<Option<u64>>>,
@@ -137,6 +133,9 @@ pub struct MainWindow {
     #[nwg_control]
     #[nwg_events(OnNotice: [Self::on_toggle_fullscreen_notice] )]
     pub toggle_fullscreen_notice: nwg::Notice,
+    #[nwg_control]
+    #[nwg_events(OnNotice: [Self::on_mini_player_notice] )]
+    pub mini_player_notice: nwg::Notice,
     #[nwg_control]
     #[nwg_events(OnNotice: [Self::on_set_interface_scale_notice] )]
     pub set_interface_scale_notice: nwg::Notice,
@@ -286,15 +285,20 @@ impl MainWindow {
         let autoupdater_endpoint = self.autoupdater_endpoint.clone();
         let force_update = self.force_update;
         let release_candidate = self.release_candidate;
-        let autoupdater_setup_file = self.autoupdater_setup_file.clone();
         let auto_update_enabled = autoupdater_endpoint.is_some();
+        let pending_update = Arc::new(Mutex::new(None));
+        let pending_update_web = pending_update.clone();
 
         thread::spawn(move || {
+            // Expanded checks GitHub releases unless an explicit shell endpoint was supplied.
             let Some(mut updater_endpoint) = autoupdater_endpoint else {
                 return;
             };
             if release_candidate {
                 updater_endpoint.query_pairs_mut().append_pair("rc", "true");
+            }
+            if let Err(error) = updater::cleanup_updates() {
+                eprintln!("Failed to clean up previous updates: {error}");
             }
             loop {
                 match updater_rx.recv() {
@@ -305,20 +309,15 @@ impl MainWindow {
             }
 
             loop {
-                let current_version = env!("CARGO_PKG_VERSION")
-                    .parse()
-                    .expect("Should always be valid");
-
-                let updater =
-                    updater::Updater::new(current_version, &updater_endpoint, force_update);
-                match updater.autoupdate() {
-                    Ok(Some(update)) => {
+                match updater::autoupdate(&updater_endpoint, release_candidate, force_update) {
+                    Ok(update) => {
                         println!("New version ready to install v{}", update.version);
-                        let mut autoupdater_setup_file = autoupdater_setup_file.lock().unwrap();
-                        *autoupdater_setup_file = Some(update.file.clone());
+                        let previous = pending_update.lock().unwrap().replace(update);
+                        if let Some(previous) = previous {
+                            previous.cleanup();
+                        }
                         web_tx_upd.send(RPCResponse::update_available()).ok();
                     }
-                    Ok(None) => println!("No new updates found"),
                     Err(e) => eprintln!("Failed to fetch updates: {e}"),
                 }
 
@@ -352,11 +351,11 @@ impl MainWindow {
         }); // thread
 
         let toggle_fullscreen_sender = self.toggle_fullscreen_notice.sender();
+        let mini_player_sender = self.mini_player_notice.sender();
         let set_interface_scale_sender = self.set_interface_scale_notice.sender();
         let quit_sender = self.quit_notice.sender();
         let hide_splash_sender = self.hide_splash_notice.sender();
         let focus_sender = self.focus_notice.sender();
-        let autoupdater_setup_mutex = self.autoupdater_setup_file.clone();
         let (expanded_updates_tx, expanded_updates_rx) = flume::bounded::<serde_json::Value>(1);
         let expanded_updates_web = web_tx.clone();
         let expanded_updates_quit = self.quit_notice.sender();
@@ -375,7 +374,9 @@ impl MainWindow {
         });
 
         let discord_rpc = DiscordRpc::new(web_tx.clone());
+        let audio_output = AudioOutput::new(web_tx.clone(), self.player.audio_device.clone());
         let requested_fullscreen = self.requested_fullscreen.clone();
+        let requested_mini_player = self.requested_mini_player.clone();
         let requested_cache_directory = self.requested_cache_directory.clone();
         let cache_directory_sender = self.cache_directory_notice.sender();
         let requested_mpv_config = self.requested_mpv_config.clone();
@@ -484,8 +485,20 @@ impl MainWindow {
                             toggle_fullscreen_sender.notice();
                         }
                     }
+                    Some("win-set-pip") => {
+                        if let Some(enabled) = msg
+                            .get_params()
+                            .and_then(|params| params.get("enabled"))
+                            .and_then(|value| value.as_bool())
+                        {
+                            *requested_mini_player.lock().unwrap() = Some(enabled);
+                            mini_player_sender.notice();
+                        }
+                    }
                     Some("quit") => quit_sender.notice(),
                     Some("app-ready") => {
+                        *requested_mini_player.lock().unwrap() = Some(false);
+                        mini_player_sender.notice();
                         send_webui_event(&webui_events, &webui_sender, WebUiEvent::Ready);
                         hide_splash_sender.notice();
                         web_tx_web
@@ -544,40 +557,22 @@ impl MainWindow {
                         focus_sender.notice();
                     }
                     Some("autoupdater-notif-clicked") => {
-                        // We've shown the "Update Available" notification
-                        // and the user clicked on "Restart And Update"
-                        let autoupdater_setup_file =
-                            autoupdater_setup_mutex.lock().unwrap().clone();
-                        match autoupdater_setup_file {
-                            Some(file_path) => {
-                                println!("Running the setup at {file_path:?}");
-
-                                let command = Command::new(file_path)
-                                    .args([
-                                        "/SILENT",
-                                        "/NOCANCEL",
-                                        "/FORCECLOSEAPPLICATIONS",
-                                        "/MERGETASKS=runapp",
-                                    ])
-                                    .creation_flags(CREATE_BREAKAWAY_FROM_JOB)
-                                    .stdin(process::Stdio::null())
-                                    .stdout(process::Stdio::null())
-                                    .stderr(process::Stdio::null())
-                                    .spawn();
-
-                                match command {
-                                    Ok(process) => {
-                                        println!("Updater started. (PID {:?})", process.id());
-                                        quit_sender.notice();
-                                    }
-                                    Err(err) => eprintln!("Updater couldn't be started: {err}"),
-                                };
-                            }
-                            _ => {
-                                println!("Cannot obtain the setup file path");
+                        let Some(update) = pending_update_web.lock().unwrap().take() else {
+                            continue;
+                        };
+                        match update.install() {
+                            Ok(()) => quit_sender.notice(),
+                            Err(error) => {
+                                eprintln!("Failed to install update: {error}");
+                                update.cleanup();
+                                nwg::error_message(
+                                    APP_NAME,
+                                    "Stremio couldn't install the update.\n\nDownload the latest version from https://www.stremio.com/downloads",
+                                );
                             }
                         }
                     }
+                    Some("audio-output-get") => audio_output.send(),
                     Some("discord-connect") => {
                         if let Err(e) = discord_rpc.connect() {
                             eprintln!("Discord connect error: {}", e);
@@ -830,10 +825,19 @@ impl MainWindow {
             .handle
             .hwnd()
             .map_or(system_dpi, |hwnd| unsafe { GetDpiForWindow(hwnd) } as i32);
-        data.set_min_size(
-            WINDOW_MIN_WIDTH * dpi / system_dpi,
-            WINDOW_MIN_HEIGHT * dpi / system_dpi,
-        );
+        let mini_player_hwnd = self
+            .window
+            .handle
+            .hwnd()
+            .filter(|_| self.mini_player_active.get());
+        let (min_width, min_height) = match mini_player_hwnd {
+            Some(hwnd) => {
+                let (width, height) = mini_player_min_size(hwnd);
+                (width * 96 / dpi, height * 96 / dpi)
+            }
+            None => (WINDOW_MIN_WIDTH, WINDOW_MIN_HEIGHT),
+        };
+        data.set_min_size(min_width * dpi / system_dpi, min_height * dpi / system_dpi);
     }
     fn on_paint(&self) {
         if !self.splash_screen.visible() {
@@ -850,6 +854,7 @@ impl MainWindow {
             .try_borrow()
             .map(|style| style.full_screen)
             .unwrap_or(false)
+            || self.mini_player_active.get()
         {
             return;
         }
@@ -868,7 +873,15 @@ impl MainWindow {
                     .unwrap()
                     .take()
                     .unwrap_or(!saved_style.full_screen);
+                let left_mini_player = target && self.mini_player_active.get();
+                if left_mini_player {
+                    saved_style.set_mini_player(hwnd, false);
+                    self.mini_player_active.set(false);
+                }
                 saved_style.set_full_screen(hwnd, target);
+                if left_mini_player {
+                    self.transmit_mini_player_change(false);
+                }
                 self.tray.tray_topmost.set_enabled(!saved_style.full_screen);
                 self.tray
                     .tray_topmost
@@ -876,6 +889,38 @@ impl MainWindow {
             }
         }
         self.transmit_window_visibility_change();
+    }
+    fn transmit_mini_player_change(&self, enabled: bool) {
+        if let Ok(web_channel) = self.webview.channel.try_borrow() {
+            if let Some((web_tx, _)) = web_channel.as_ref() {
+                web_tx.send(RPCResponse::pip_change(enabled)).ok();
+            }
+        }
+    }
+    fn on_mini_player_notice(&self) {
+        let Some(target) = self.requested_mini_player.lock().unwrap().take() else {
+            return;
+        };
+        let Some(hwnd) = self.window.handle.hwnd() else {
+            return;
+        };
+        let Ok(mut saved_style) = self.saved_window_style.try_borrow_mut() else {
+            return;
+        };
+        let left_full_screen = target && saved_style.full_screen;
+        if left_full_screen {
+            saved_style.set_full_screen(hwnd, false);
+        }
+        self.mini_player_active.set(target);
+        let enabled = saved_style.set_mini_player(hwnd, target);
+        self.mini_player_active.set(enabled);
+        self.tray.tray_topmost.set_enabled(!enabled);
+        drop(saved_style);
+        if left_full_screen {
+            self.transmit_window_visibility_change();
+        }
+        self.transmit_window_state_change();
+        self.transmit_mini_player_change(enabled);
     }
     fn on_set_interface_scale_notice(&self) {
         let scale = self.requested_interface_scale.lock().unwrap().take();
@@ -996,6 +1041,11 @@ impl MainWindow {
     fn on_quit(&self, data: &nwg::EventData) {
         if let nwg::EventData::OnWindowClose(data) = data {
             data.close(false);
+        }
+        if self.mini_player_active.get() {
+            *self.requested_mini_player.lock().unwrap() = Some(false);
+            self.on_mini_player_notice();
+            return;
         }
         self.save_window_settings();
         self.window.set_visible(false);

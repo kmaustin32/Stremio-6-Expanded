@@ -16,6 +16,10 @@ const injected = ['next_episode.js','fork-lists.js','library_adapter.js','episod
     try {
         const page = await browser.newPage();
         page.setDefaultTimeout(15000);
+        // A hosted event announcement can cover the first navigation click in a fresh profile.
+        await page.addLocatorHandler(page.locator('.modals-container [class*="event-modal-"]'), async () => {
+            await page.keyboard.press('Escape');
+        });
         const pageErrors = [];
         page.on('pageerror', error => pageErrors.push(error.message));
         const metadataCalls = [];

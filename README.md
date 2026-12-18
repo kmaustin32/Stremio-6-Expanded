@@ -4,6 +4,17 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.3.0
+
+This release brings in the official Windows shell through **5.0.31** and updates the bundled streaming server to **4.24.0**.
+
+- **Picture-in-picture** opens a resizable, always-on-top mini player. Closing it returns to the main window.
+- **Audio delay** lets you correct sound that plays ahead of or behind the picture. The player also reports the active Windows audio output, including devices selected in `mpv.conf`.
+- **Audio passthrough** sends supported formats to a compatible receiver. When the output cannot accept the format, mpv falls back to decoded audio.
+- The manual **Watch now** prompt works again with the current hosted player when Auto Play is off and the next-episode countdown is enabled.
+
+Expanded keeps its own Stable and Beta updates in **Settings → Help and about**. Your Library lists, playback presets, and custom shortcuts carry over when you upgrade.
+
 ## What's new in 5.2.18
 
 - Playback Tools starts the current video on Default and keeps manual presets available after rapid source changes.

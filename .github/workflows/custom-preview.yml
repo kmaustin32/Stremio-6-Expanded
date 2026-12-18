@@ -91,9 +91,11 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - Playback Tools applies the Default preset and keeps manual presets available after rapid source changes.
-          - Library restore keeps separate lists when a list name has been reused. Fresh installations restore list order and Home visibility.
-          - Recently watched Library titles use alternate artwork when a poster is missing or fails to load.
+          - Updated the official Windows shell base to 5.0.31 and the bundled streaming server to 4.24.0.
+          - Added a resizable, always-on-top picture-in-picture player.
+          - Added audio delay, Windows audio output reporting, and passthrough with automatic fallback to decoded audio.
+          - Restored the manual next-episode prompt after a hosted player update.
+          - Expanded keeps its Library lists, Playback Tools, and Stable and Beta update channels.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

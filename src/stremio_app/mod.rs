@@ -1,5 +1,6 @@
 pub mod app;
 pub use app::MainWindow;
+pub mod audio_output;
 pub mod discord;
 mod expanded_updates;
 pub mod external_player;

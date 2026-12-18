@@ -1,6 +1,7 @@
 $ErrorActionPreference = 'Stop'
 Push-Location $PSScriptRoot
 try {
+    $env:SOURCE_DATE_EPOCH = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
     cargo build --locked --release --target x86_64-pc-windows-msvc
     if ($LASTEXITCODE) { throw "Build failed ($LASTEXITCODE)." }
     $metadata = cargo metadata --no-deps --format-version 1 | ConvertFrom-Json

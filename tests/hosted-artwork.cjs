@@ -121,7 +121,7 @@ const artwork = ['next_episode.js','episode_artwork.js','artwork.js'].map(name =
                     wrap('home',el(Home,{...video,name:show.name,poster:show.poster,background:show.background,hideSpoilers:!state.watched})),
                     wrap('library',el(MetaItem,{...show,_id:'fixture',poster:show.poster,altPoster:url(state.alt)})),
                     wrap('details',el(Episodes,{metaItem:show,libraryItem:null,season:3,hideSpoilers:true,error:false,hidden:false,
-                        scrollMemoryRef,openEpisode() {},onSeasonSelect() {},onToggleNotifications() {},onMarkVideoWatched() {},onMarkSeasonWatched() {},onEpisodeSearch() {}})),
+                        scrollMemoryRef,canDownload:false,downloadActions:{toggle() {},remove() {}},openEpisode() {},onSeasonSelect() {},onToggleNotifications() {},onMarkVideoWatched() {},onMarkSeasonWatched() {},onEpisodeSearch() {}})),
                     wrap('player',el(Drawer,{metaItem:show,seriesInfo:{season:3},selected:video.id,closeSideDrawer() {}})),
                     wrap('next',el(Next,{metaItem:show,nextVideo:video,onDismiss() {},onNextVideoRequested() {window.manualNextClicks++;}})),
                     wrap('still',el(Still,{metaItem:show,video,thumbnail:video.thumbnail,blurred:!state.watched})));

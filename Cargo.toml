@@ -1,7 +1,7 @@
 [package]
 name = "stremio-shell-ng"
 description = "Stremio 6 Expanded - Library lists, playback controls and reliable artwork"
-version = "5.3.0"
+version = "5.3.1"
 edition = "2018"
 
 [dependencies]

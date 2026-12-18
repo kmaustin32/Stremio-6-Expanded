@@ -8,6 +8,8 @@ local max_detection_seconds = 16
 local timer, started, baseline_crop, locked_crop, locked_geometry
 local last_time, stable_since, previous, samples
 local edge_candidate, download_format, refresh_position
+local feather_width = '2'
+local owns_feather = false
 
 local function status(state, message)
     mp.set_property_native('user-data/stremio-bar-detection', {
@@ -54,12 +56,31 @@ local function install_detector_filter(limit)
     return mp.commandv('no-osd', 'vf', 'add', filter)
 end
 
+local function update_edge_feather()
+    -- Keep any renderer options from mpv.conf, including a user-set feather.
+    local property = 'options/libplacebo-opts'
+    local options = mp.get_property_native(property)
+    if type(options) ~= 'table' then return end
+
+    local active = locked_crop and mp.get_property('video-crop') == locked_crop and
+        mp.get_property('border-background') == 'blur'
+    if owns_feather and options.edge_feather ~= feather_width then owns_feather = false end
+    if active and options.edge_feather == nil then
+        options.edge_feather = feather_width
+        owns_feather = mp.set_property_native(property, options) == true
+    elseif not active and owns_feather then
+        options.edge_feather = nil
+        if mp.set_property_native(property, options) then owns_feather = false end
+    end
+end
+
 local function reset_crop()
     stop_sampling()
     if locked_crop and mp.get_property('video-crop') == locked_crop then
         mp.set_property('file-local-options/video-crop', baseline_crop or '')
     end
     locked_crop, locked_geometry = nil, nil
+    update_edge_feather()
 end
 
 local function resize_locked_crop()
@@ -73,6 +94,7 @@ local function resize_locked_crop()
     -- different nonempty crop belongs to the user and must not be replaced.
     if current ~= '' and current ~= locked_crop then
         locked_crop, locked_geometry = nil, nil
+        update_edge_feather()
         status('idle')
         return
     end
@@ -95,6 +117,7 @@ local function resize_locked_crop()
     end
     r.applied_w, r.applied_h = width, height
     locked_crop = crop
+    update_edge_feather()
     status('locked')
 end
 
@@ -320,6 +343,16 @@ local function confirmed_axis(start, size, refined_start, refined_size, full, le
     return 0, full
 end
 
+local function inset_confirmed_edges(start, size, full, decoded_size)
+    if size == full then return start, size end
+    -- Use up to three decoded pixels per edge, in the coordinates of the
+    -- filtered frame. The half-frame protection still applies after the inset.
+    local source_size = decoded_size > 0 and decoded_size or full
+    local padding = math.ceil(3 * full / source_size)
+    local inset = math.min(padding, math.floor((size - full * 0.5) / 2))
+    return start + inset, size - 2 * inset
+end
+
 local function finish(r)
     -- The detector runs at the end of the filter chain, in the same pixel
     -- coordinates that the VO uses for video-crop. Keep those dimensions before
@@ -341,12 +374,10 @@ local function finish(r)
         status('no-bars', 'No clear black bars: picture unchanged.')
         return
     end
-    -- Shader upscalers run before the VO crop and can sample the encoded black
-    -- pixels immediately outside it. Exclude one source pixel at confirmed bar
-    -- boundaries, including when shaders are enabled later in the video. This
-    -- keeps framing locked and retains unbarred axes completely intact.
-    if horizontal and r.w - 2 >= width * 0.5 then r.x = r.x + 1; r.w = r.w - 2 end
-    if vertical and r.h - 2 >= height * 0.5 then r.y = r.y + 1; r.h = r.h - 2 end
+    -- Leave clearance for faint encoded seams and for shaders that sample
+    -- outside the visible crop. Only the confirmed bar edges move inward.
+    r.x, r.w = inset_confirmed_edges(r.x, r.w, width, mp.get_property_number('video-params/w', width))
+    r.y, r.h = inset_confirmed_edges(r.y, r.h, height, mp.get_property_number('video-params/h', height))
     local crop = string.format('%dx%d+%d+%d', r.w, r.h, r.x, r.y)
     local ok = mp.set_property('file-local-options/video-crop', crop)
     if not ok then
@@ -356,6 +387,7 @@ local function finish(r)
     locked_crop = crop
     locked_geometry = {x = r.x, y = r.y, w = r.w, h = r.h,
         frame_w = width, frame_h = height, applied_w = width, applied_h = height}
+    update_edge_feather()
     status('locked', 'Black bars removed for this video. Ctrl+Shift+C restores the full frame.')
 end
 
@@ -465,5 +497,7 @@ mp.register_event('seek', on_seek)
 mp.register_event('video-reconfig', resize_locked_crop)
 mp.register_event('start-file', function() reset_crop(); baseline_crop = nil; status('idle') end)
 mp.register_event('end-file', function() reset_crop(); baseline_crop = nil; status('idle') end)
+mp.observe_property('border-background', 'string', update_edge_feather)
+mp.observe_property('video-crop', 'string', update_edge_feather)
 mp.register_event('shutdown', stop_sampling)
 status('idle')

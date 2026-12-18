@@ -4,6 +4,11 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.3.1
+
+- Black-bar detection crops in by up to three pixels at each confirmed edge to clear thin dark lines left by the source or by small changes in bar width.
+- With Ambient Blur on, the cropped picture blends into the blur over two screen pixels. This uses native edge feathering in the updated mpv renderer.
+
 ## What's new in 5.3.0
 
 This release brings in the official Windows shell through **5.0.31** and updates the bundled streaming server to **4.24.0**.

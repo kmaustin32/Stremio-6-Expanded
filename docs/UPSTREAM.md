@@ -11,6 +11,15 @@ signed installer path runs only with an explicit shell update endpoint.
 The Expanded updater and Library storage still use SHA-256 directly, and the
 GitHub release client uses reqwest's blocking and JSON features.
 
+## Bundled mpv
+
+Expanded 5.3.1 bundles [mpv v0.42.0-289-gaf46702b0 from zhongfly/mpv-winbuild](https://github.com/zhongfly/mpv-winbuild/releases/tag/2026-12-17-af46702b05)
+for x64 and ARM64. The libmpv DLLs are repackaged in the two existing
+architecture-specific ZIPs. The updated libplacebo renderer supports
+[edge feathering](https://libplacebo.org/options/#edge_feather). Keep that
+support when updating the DLLs and run the rendered seam checks in
+tests/black_bar_detection.py against the package.
+
 ## Integration workflow
 
 Start an integration branch from the fork's current `main`, fetch official

@@ -58,6 +58,28 @@ fn write(path: &Path, record: &Value) -> Result<()> {
     Ok(())
 }
 
+fn initial_lists(previous: &Path, legacy: Option<&str>) -> (Value, bool) {
+    let previous_failed = match read(previous) {
+        Ok(Some(record)) => return (record["lists"].clone(), false),
+        Ok(None) => false,
+        Err(error) => {
+            eprintln!("Could not read the older Library: {error:#}");
+            true
+        }
+    };
+    if let Some(raw) = legacy {
+        let record = (raw.len() as u64 <= MAX_SIZE)
+            .then(|| serde_json::from_str::<Value>(raw).ok())
+            .flatten();
+        if let Some(record) =
+            record.filter(|record| record["version"] == 1 && validate(&record["lists"]).is_ok())
+        {
+            return (record["lists"].clone(), false);
+        }
+    }
+    (json!([]), previous_failed || legacy.is_some())
+}
+
 fn process(request: &Value) -> Result<Value> {
     let uid = request["uid"].as_str().context("Invalid Library account")?;
     ensure!(
@@ -74,16 +96,9 @@ fn process(request: &Value) -> Result<Value> {
         Some(record) => record,
         None => {
             let previous = data.join("EzrasStremio").join("Library").join(&filename);
-            let lists = read(&previous)?.map(|record| record["lists"].clone());
-            let legacy = request["legacy"].as_str().and_then(|raw| {
-                (raw.len() as u64 <= MAX_SIZE)
-                    .then(|| serde_json::from_str::<Value>(raw).ok())
-                    .flatten()
-                    .filter(|record| record["version"] == 1 && validate(&record["lists"]).is_ok())
-                    .map(|record| record["lists"].clone())
-            });
+            let (lists, legacy_unreadable) = initial_lists(&previous, request["legacy"].as_str());
             let initial = json!({"version": 1, "revision": 0,
-                "lists": lists.or(legacy).unwrap_or_else(|| json!([]))});
+                "lists": lists, "legacyUnreadable": legacy_unreadable});
             write(&path, &initial)?;
             initial
         }
@@ -94,18 +109,47 @@ fn process(request: &Value) -> Result<Value> {
         Some("save") if request["revision"].as_u64() == Some(revision) => {
             validate(&request["lists"])?;
             record = json!({"version": 1, "revision": revision.checked_add(1).context("Library revision overflow")?,
-                "lists": request["lists"]});
+                "lists": request["lists"], "legacyUnreadable": record["legacyUnreadable"] == true});
             write(&path, &record)?;
             false
         }
         Some("save") => true,
         _ => return Err(anyhow!("Invalid Library request")),
     };
-    Ok(json!({"record": record, "conflict": conflict}))
+    Ok(
+        json!({"legacyUnreadable": record["legacyUnreadable"] == true,
+        "record": record, "conflict": conflict}),
+    )
 }
 
 pub fn handle(request: &Value) -> Value {
     let mut result = process(request).unwrap_or_else(|error| json!({"error": error.to_string()}));
     result["requestId"] = request["requestId"].clone();
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn corrupt_legacy_lists_do_not_block_the_expanded_library() -> Result<()> {
+        let directory = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        fs::create_dir(&directory)?;
+        let previous = directory.join("old.json");
+        let browser = json!({"version": 1, "lists": [
+            {"id": "favorites", "name": "Favorites", "items": ["tt101"]}
+        ]});
+        assert_eq!(initial_lists(&previous, None), (json!([]), false));
+        fs::write(&previous, b"{broken")?;
+        assert_eq!(initial_lists(&previous, Some("{broken")), (json!([]), true));
+        assert_eq!(
+            initial_lists(&previous, Some(&browser.to_string())),
+            (browser["lists"].clone(), false)
+        );
+        assert_eq!(fs::read(&previous)?, b"{broken");
+        fs::remove_file(previous)?;
+        fs::remove_dir(directory)?;
+        Ok(())
+    }
 }

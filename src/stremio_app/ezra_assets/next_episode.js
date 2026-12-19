@@ -2,14 +2,14 @@
     'use strict';
     function patch(source) {
         // Minified JavaScript identifiers can contain "$". Compare captures literally.
-        const gates = [...source.matchAll(/null!==([\w$]+)&&!([\w$]+)&&([\w$]+)\.bingeWatching&&\3\.nextVideoNotificationDuration>0/g)];
+        const gates = [...source.matchAll(/null\s*!==\s*([\w$]+)\s*&&\s*!\s*([\w$]+)\s*&&\s*([\w$]+)\.bingeWatching\s*&&\s*\3\.nextVideoNotificationDuration\s*>\s*0/g)];
         if (gates.length !== 1) throw Error('Unrecognized next-episode visibility contract');
         const [gate,next,dismissed,settings] = gates[0];
-        const prompts = [...source.matchAll(/nextVideo:([\w$]+),isEpg:([\w$]+),onDismiss:/g)]
+        const prompts = [...source.matchAll(/nextVideo\s*:\s*([\w$]+)\s*,\s*isEpg\s*:\s*([\w$]+)\s*,\s*onDismiss\s*:/g)]
             .filter(match => match[1] === next);
         if (prompts.length !== 1) throw Error('Unrecognized next-episode live-TV contract');
         const live = prompts[0][2];
-        const matches = [...source.matchAll(/([\w$]+)\.bingeWatching&&null!==([\w$]+)\.nextVideo\|\|([\w$]+)/g)]
+        const matches = [...source.matchAll(/([\w$]+)\.bingeWatching\s*&&\s*null\s*!==\s*([\w$]+)\.nextVideo\s*\|\|\s*([\w$]+)/g)]
             .filter(match => match[1] === settings && match[3] === dismissed);
         if (matches.length !== 1) throw Error('Unrecognized outro/popup overlap contract');
         source = source.replace(gate,()=>`null!==${next}&&!${dismissed}&&(!${live}||${settings}.bingeWatching)&&${settings}.nextVideoNotificationDuration>0`);
@@ -29,7 +29,7 @@
     function install(factories) {
         const candidates = Object.entries(factories).filter(([,factory])=>{
             const source=factory.toString();
-            return source.includes('nextVideoNotificationDuration') && source.includes('onNextVideoRequested:') && source.includes('bingeWatching');
+            return source.includes('nextVideoNotificationDuration') && /onNextVideoRequested\s*:/.test(source) && source.includes('bingeWatching');
         });
         if(candidates.length!==1) return false;
         const [id,factory]=candidates[0];
@@ -46,7 +46,10 @@
     else if(window===window.top && location.origin==='https://web.stremio.com') {
         (window.webpackChunkstremio ||= []).push([['expanded-next-episode'],{},require=>{
             try { window.__stremioExpandedNextEpisode=install(require.m); }
-            catch(error) { console.error('Next-episode compatibility check failed.',error); }
+            catch(error) {
+                window.__stremioExpandedNextEpisode = false;
+                console.error('Next-episode compatibility check failed.',error);
+            }
         }]);
     }
 })();

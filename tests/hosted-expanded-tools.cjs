@@ -82,13 +82,20 @@ async function assertInsetFocus(control, accent) {
                 bridge.dispatchEvent(new MessageEvent('message',event));
             };
             let blur = false, shader = 0, crop = 'idle', sharpening = 0;
-            let presetBaseline, currentLoad = 0;
+            let presetBaseline, currentLoad = 0, readyLoad = 0;
+            window.nativePresetLoads = [];
             window.fixtureVideoReady = (ready, loadId = 1) => {
                 if (!ready && loadId > currentLoad) {
                     currentLoad = loadId;
                     if (presetBaseline) ({blur,shader,sharpening} = presetBaseline);
                     presetBaseline = null;
                     crop = 'idle';
+                }
+                if (ready && loadId === currentLoad && readyLoad !== loadId) {
+                    readyLoad = loadId;
+                    window.nativePresetLoads.push(loadId);
+                    presetBaseline = {blur,shader,sharpening};
+                    [blur,shader,sharpening] = [true,0,0];
                 }
                 send('mpv-event-video-ready',{ready,loadId});
             };
@@ -122,12 +129,12 @@ async function assertInsetFocus(control, accent) {
                     if (/^shader-[1-7]$/.test(arg)) shader = Number(arg.at(-1));
                     if (arg === 'upscaling-off') shader = 0;
                     if (/^sharpen-\d+$/.test(arg)) sharpening = Number(arg.slice(8));
-                    const preset = /^(media|apply)-preset-(\d+)-(\d+)-(\d+)-([01])$/.exec(arg);
-                    if (preset && Number(preset[2]) === currentLoad && (preset[1] === 'apply' || !presetBaseline)) {
+                    const preset = /^apply-preset-(\d+)-(\d+)-(\d+)-([01])$/.exec(arg);
+                    if (preset && Number(preset[1]) === currentLoad && readyLoad === currentLoad) {
                         presetBaseline ??= {blur,shader,sharpening};
-                        shader = Number(preset[3]);
-                        sharpening = Number(preset[4]);
-                        blur = preset[5] === '1';
+                        shader = Number(preset[2]);
+                        sharpening = Number(preset[3]);
+                        blur = preset[4] === '1';
                     }
                     if (arg === 'status') queueMicrotask(() => send('expanded-playback-status',{
                         ready:true,blur,shader,crop,sharpening,sharpeningAvailable:!window.fixtureDisableSharpening,cropMessage:crop === 'locked' ?
@@ -512,11 +519,10 @@ async function assertInsetFocus(control, accent) {
             await tools.getByRole('button',{name:'Ambient Blur: ' + (enabled ? 'On' : 'Off')}).waitFor();
         };
         const startOnDefault = async (load, {alreadyLoading = false, menuOpen = false} = {}) => {
-            const action = 'media-preset-' + load + '-0-0-1';
             if (!alreadyLoading) await page.evaluate(load => window.fixtureVideoReady(false, load), load);
-            assert.ok(!(await page.evaluate(() => window.playerCalls)).includes(action), 'Wait until this media is ready');
+            assert.ok(!(await page.evaluate(() => window.nativePresetLoads)).includes(load), 'Wait until this media is ready');
             await page.evaluate(load => window.fixtureVideoReady(true, load), load);
-            await page.waitForFunction(action => window.playerCalls.includes(action), action);
+            await page.waitForFunction(load => window.nativePresetLoads.includes(load), load);
             if (!menuOpen) await page.keyboard.press('Alt+x');
             await waitLivePreset(0, 0, true);
             assert.equal(await scope.inputValue(), defaultKey);
@@ -585,8 +591,9 @@ async function assertInsetFocus(control, accent) {
             window.fixtureVideoReady(true, 5);
         });
         await startOnDefault(6, {alreadyLoading:true, menuOpen:true});
-        assert.deepEqual((await page.evaluate(() => window.playerCalls)).filter(action => action.startsWith('media-preset-')),
-            [1,2,3,4,5,6].map(load => 'media-preset-' + load + '-0-0-1'));
+        assert.deepEqual(await page.evaluate(() => window.nativePresetLoads), [1,2,3,4,5,6]);
+        assert.ok((await page.evaluate(() => window.playerCalls)).every(action => !action.startsWith('media-preset-')),
+            'The web interface never applies an automatic preset');
         assert.deepEqual(errors, []);
         console.log('PASS: updater, playback tools, native click, Default at every load, manual presets, themes and report copy.');
     } finally {

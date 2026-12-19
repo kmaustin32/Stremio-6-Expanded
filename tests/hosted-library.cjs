@@ -84,6 +84,7 @@ const injected = ['next_episode.js','fork-lists.js','library_adapter.js','episod
             function seed() {
                 localStorage.setItem('profile', JSON.stringify(profile));
                 localStorage.setItem('stremio-fork-anime-imdb-index-v1', JSON.stringify({fetchedAt:Date.now(),ids:['tt99999999']}));
+                if (window.fixtureSkipLibraryRecords) return;
                 localStorage.setItem('library', JSON.stringify({uid:'fixture',
                     items:Object.fromEntries(movies.map(item=>[item._id,item]))}));
                 localStorage.setItem('library_recent', JSON.stringify({uid:'fixture',items:{tt104:savedOnly}}));
@@ -303,6 +304,20 @@ const injected = ['next_episode.js','fork-lists.js','library_adapter.js','episod
         await toolbar.waitFor();
         await assertOrder(['Alpha', 'Anime Two', 'Beta Movie', 'Zeta']);
         assert.equal(metadataCalls.filter(id => id !== 'tt103').length, cachedRequests, 'Reloading the Library uses the saved title metadata');
+        const beforeFallback = await page.evaluate(() => window.__stremioForkLists.exportLists());
+        await page.evaluate(() => {
+            window.fixtureSkipLibraryRecords = true;
+            localStorage.removeItem('library');
+            localStorage.removeItem('library_recent');
+        });
+        await page.getByText('Showing the standard Library while saved title information is unavailable.').waitFor();
+        await page.getByText('Alpha',{exact:true}).waitFor();
+        assert.deepEqual(await page.evaluate(() => window.__stremioForkLists.exportLists()), beforeFallback);
+        assert.equal(await page.evaluate(() => window.__stremioForkLists.library(
+            {}, null, null, null, {}, {auth:{user:{_id:'fixture'}}}, {route:'library'},
+            {props:{children:'a future Library layout'}})), null);
+        await page.getByText('Custom lists are temporarily unavailable', {exact:false}).waitFor();
+        assert.deepEqual(await page.evaluate(() => window.__stremioForkLists.exportLists()), beforeFallback);
         assert.deepEqual(pageErrors, [], 'The hosted Library must render without uncaught errors');
         console.log('PASS: hosted Library menus, rating and release sorts, watched filters, export and restore.');
     } catch (error) {

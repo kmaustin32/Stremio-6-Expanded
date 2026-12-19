@@ -84,15 +84,16 @@
             const id = episodeArt.imdbId(episode,context.show);
             const [catalog,setCatalog] = React.useState({id:null,done:false,meta:null});
             const metadata = catalog.id === id ? catalog.meta : null;
-            const matching = metadata?.videos.find(item=>item.season === episode?.season && item.episode === episode?.episode);
+            const matching = episode && metadata?.videos.find(item =>
+                (episode.id && item.id === episode.id) ||
+                (item.season === episode.season && item.episode === episode.episode));
             const generic = isArtwork ? urls(context.generic,fallbackSrc) : urls(fallbackSrc);
             const specific = urls(episode && generic.includes(src) ? [] : src,
                 isArtwork ? context.specific : [],matching?.thumbnail,thumbnails(matching),
                 metadata ? episodeArt.sources(episode,metadata) : []).filter(url=>!episode || !generic.includes(url));
             const identity = JSON.stringify([src,context.episode?.id,context.episode?.season,context.episode?.episode,
                 context.specific,context.generic,fallbackSrc]);
-            const current = React.useRef(identity);
-            current.current = identity;
+            const current = React.useRef(null);
             const [failure, setFailure] = React.useState({identity, urls: []});
             const failed = failure.identity === identity ? failure.urls : [];
             const available = url => !failed.includes(url) && !context.failed?.includes(url);
@@ -105,15 +106,16 @@
                 lookup(id).then(meta => { if (active) setCatalog({id,done:true,meta}); });
                 return () => { active = false; };
             },[id,wantsCatalog]);
+            const source = wantsCatalog ? undefined : primary || generic.find(available);
+            current.current = {identity, source};
             if (wantsCatalog) return React.createElement('span',{className:props.className,style:props.style,'aria-hidden':true});
-            const source = primary || generic.find(available);
             if (!source) return typeof renderFallback === 'function'
                 ? React.createElement(Context.Provider, {value: {...context,show:metadata || context.show,
                     failed: urls(context.failed, failed)}}, renderFallback()) : null;
-            return React.createElement('img', {...props, src: source, loading: props.loading || 'lazy',
+            return React.createElement('img', {...props, key: source, src: source, loading: props.loading || 'lazy',
                 onError(event) {
-                    // Ignore a late failure from an earlier episode/source.
-                    if (current.current !== identity) return;
+                    // A late error must not invalidate the new image or trigger its native handler.
+                    if (current.current.identity !== identity || current.current.source !== source) return;
                     setFailure(previous => ({identity, urls: urls(previous.identity === identity ? previous.urls : [], source)}));
                     props.onError?.(event);
                 }});

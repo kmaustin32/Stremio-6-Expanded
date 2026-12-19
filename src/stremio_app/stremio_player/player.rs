@@ -271,6 +271,14 @@ impl VideoReadyState {
             .is_some_and(|entries| entries.contains(&entry))
     }
 
+    fn should_report_end(&self, event: &libmpv2_sys::mpv_event_end_file) -> bool {
+        if event.reason == libmpv2::mpv_end_file_reason::Error {
+            self.matches_request(event.playlist_entry_id)
+        } else {
+            event.error >= 0
+        }
+    }
+
     fn end_file(&mut self, event: &libmpv2_sys::mpv_event_end_file) {
         if self.active_entry == Some(event.playlist_entry_id) {
             self.active_entry = None;
@@ -408,6 +416,7 @@ impl PartialUi for Player {
         let (in_msg_sender, in_msg_receiver) = flume::unbounded();
         let (rpc_response_sender, rpc_response_receiver) = flume::unbounded();
         let (observe_property_sender, observe_property_receiver) = flume::unbounded();
+        let (ready_sender, ready_receiver) = flume::unbounded();
         data.channel = ipc::Channel::new(Some((in_msg_sender, rpc_response_receiver)));
         let video_ready_state = Arc::new(Mutex::new(VideoReadyState::default()));
 
@@ -421,6 +430,7 @@ impl PartialUi for Player {
             observe_property_receiver,
             rpc_response_sender.clone(),
             Arc::clone(&video_ready_state),
+            ready_sender,
         );
         let spdif_fallback_client = mpv
             .create_client(None)
@@ -437,7 +447,7 @@ impl PartialUi for Player {
             window_handle as isize,
             gpu_video_processing,
             observe_property_sender,
-            in_msg_receiver,
+            (in_msg_receiver, ready_receiver),
             rpc_response_sender,
             video_ready_state,
         );
@@ -805,6 +815,7 @@ fn create_event_thread(
     observe_property_receiver: Receiver<ObserveProperty>,
     rpc_response_sender: Sender<String>,
     video_ready_state: SharedVideoReadyState,
+    ready_sender: Sender<u64>,
 ) -> JoinHandle<()> {
     thread::spawn(move || {
         mpv_event_client
@@ -850,7 +861,7 @@ fn create_event_thread(
                         .lock()
                         .expect("cannot lock video readiness state");
                     if let Some(load_id) = state.playback_restarted() {
-                        send_video_ready(&rpc_response_sender, load_id, true);
+                        let _ = ready_sender.send(load_id);
                     }
                     continue;
                 }
@@ -879,18 +890,26 @@ fn create_event_thread(
                 }
                 mpv_event_id::EndFile => {
                     let ended = unsafe { &*event.data.cast::<libmpv2_sys::mpv_event_end_file>() };
-                    video_ready_state
+                    let mut state = video_ready_state
                         .lock()
-                        .expect("cannot lock video readiness state")
-                        .end_file(ended);
-                    if ended.error < 0 {
-                        eprintln!("MPV end-file error: {}", ended.error);
+                        .expect("cannot lock video readiness state");
+                    let report = state.should_report_end(ended);
+                    state.end_file(ended);
+                    if !report {
                         continue;
                     }
-                    PlayerResponse(
+                    let response = PlayerResponse(
                         "mpv-event-ended",
                         PlayerEvent::End(PlayerEnded::from_end_reason(ended.reason)),
-                    )
+                    );
+                    // Publish before a new load can send its loading state.
+                    if rpc_response_sender
+                        .send(RPCResponse::response_message(response.to_value()))
+                        .is_err()
+                    {
+                        break;
+                    }
+                    continue;
                 }
                 mpv_event_id::Shutdown => break,
                 _ => continue,
@@ -945,7 +964,7 @@ fn create_message_thread(
     window_handle: isize,
     gpu_video_processing: Arc<AtomicBool>,
     observe_property_sender: Sender<ObserveProperty>,
-    in_msg_receiver: Receiver<String>,
+    (in_msg_receiver, ready_receiver): (Receiver<String>, Receiver<u64>),
     rpc_response_sender: Sender<String>,
     video_ready_state: SharedVideoReadyState,
 ) -> JoinHandle<()> {
@@ -1033,7 +1052,33 @@ fn create_message_thread(
         if let Err(error) = &ezra_playback {
             eprintln!("Could not set up Ezra playback controls: {error:#}");
         }
-        for msg in in_msg_receiver.iter() {
+        loop {
+            enum Input {
+                Message(Result<String, flume::RecvError>),
+                MediaReady(Result<u64, flume::RecvError>),
+            }
+            let msg = match flume::Selector::new()
+                .recv(&in_msg_receiver, Input::Message)
+                .recv(&ready_receiver, Input::MediaReady)
+                .wait()
+            {
+                Input::Message(Ok(msg)) => msg,
+                Input::MediaReady(Ok(load_id)) => {
+                    let state = video_ready_state
+                        .lock()
+                        .expect("cannot lock video readiness state");
+                    if state.is_ready(load_id) {
+                        if let Ok(playback) = &mut ezra_playback {
+                            if let Err(error) = playback.apply_default_preset(&mpv) {
+                                eprintln!("Could not apply Default playback preset: {error:#}");
+                            }
+                        }
+                        send_video_ready(&rpc_response_sender, load_id, true);
+                    }
+                    continue;
+                }
+                Input::Message(Err(_)) | Input::MediaReady(Err(_)) => break,
+            };
             if let Ok((crate::stremio_app::ezra_playback::COMMAND, action)) =
                 serde_json::from_str::<(&str, &str)>(&msg)
             {
@@ -1049,15 +1094,9 @@ fn create_message_thread(
                     )));
                     continue;
                 }
-                let media_preset = action
-                    .strip_prefix(crate::stremio_app::ezra_playback::MEDIA_PRESET)
-                    .map(|preset| (preset, false))
-                    .or_else(|| {
-                        action
-                            .strip_prefix(crate::stremio_app::ezra_playback::APPLY_PRESET)
-                            .map(|preset| (preset, true))
-                    });
-                let selection = if let Some((preset, manual)) = media_preset {
+                let selection = if let Some(preset) =
+                    action.strip_prefix(crate::stremio_app::ezra_playback::APPLY_PRESET)
+                {
                     let Some((load_id, selection)) = preset.split_once('-') else {
                         continue;
                     };
@@ -1071,7 +1110,7 @@ fn create_message_thread(
                     {
                         continue;
                     }
-                    Some((selection, manual))
+                    Some(selection)
                 } else {
                     None
                 };
@@ -1080,9 +1119,7 @@ fn create_message_thread(
                     .map_err(|error| error.to_string())
                     .and_then(|playback| {
                         match selection {
-                            Some((selection, manual)) => {
-                                playback.apply_media_preset(&mpv, selection, manual)
-                            }
+                            Some(selection) => playback.apply_media_preset(&mpv, selection),
                             None => playback.handle(&mpv, action),
                         }
                         .map_err(|error| error.to_string())
@@ -1169,7 +1206,11 @@ fn create_message_thread(
 
 #[cfg(test)]
 mod tests {
-    use super::{is_spdif_fallback, loadfile_entry, Mpv, VideoReadyState};
+    use super::{create_event_thread, is_spdif_fallback, loadfile_entry, Mpv, VideoReadyState};
+    use std::{
+        sync::{Arc, Mutex},
+        time::Duration,
+    };
 
     #[test]
     fn mpv_identifies_each_load_request() {
@@ -1261,5 +1302,52 @@ mod tests {
         state.begin_transition();
         state.file_loaded();
         assert_eq!(state.playback_restarted(), None);
+    }
+
+    #[test]
+    fn failed_current_load_is_reported_and_failed_superseded_load_is_ignored() {
+        let mpv = Mpv::with_initializer(|init| {
+            init.set_property("config", "no")?;
+            init.set_property("load-scripts", "no")?;
+            init.set_property("vo", "null")?;
+            init.set_property("ao", "null")
+        })
+        .expect("test mpv");
+        let state = Arc::new(Mutex::new(VideoReadyState::default()));
+        let (_observe_sender, observe_receiver) = flume::unbounded();
+        let (response_sender, response_receiver) = flume::unbounded();
+        let (ready_sender, _ready_receiver) = flume::unbounded();
+        let thread = create_event_thread(
+            mpv.create_client(None).unwrap(),
+            observe_receiver,
+            response_sender,
+            Arc::clone(&state),
+            ready_sender,
+        );
+        let missing = std::env::temp_dir().join(format!("{}.mp4", uuid::Uuid::new_v4()));
+        {
+            let mut state = state.lock().unwrap();
+            state.begin_transition();
+            let entry = loadfile_entry(
+                &mpv,
+                &["loadfile".into(), missing.to_string_lossy().into_owned()],
+            )
+            .unwrap();
+            state.expect_entry(entry);
+            let superseded = libmpv2_sys::mpv_event_end_file {
+                reason: libmpv2::mpv_end_file_reason::Error,
+                error: -13,
+                playlist_entry_id: entry - 1,
+                playlist_insert_id: 0,
+                playlist_insert_num_entries: 0,
+            };
+            assert!(!state.should_report_end(&superseded));
+        }
+        let response = response_receiver.recv_timeout(Duration::from_secs(5));
+        mpv.command("quit", &[]).unwrap();
+        thread.join().unwrap();
+        let response: serde_json::Value = serde_json::from_str(&response.unwrap()).unwrap();
+        assert_eq!(response["args"][0], "mpv-event-ended");
+        assert_eq!(response["args"][1]["reason"], "error");
     }
 }

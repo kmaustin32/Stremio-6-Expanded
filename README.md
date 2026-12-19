@@ -4,6 +4,13 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.3.3 Beta 1
+
+- The 25% and 50% subtitle sizes survive more changes in the hosted Stremio interface. The manual **Watch now** prompt has additional compatibility checks for both Auto Play settings.
+- Library stays usable when the hosted interface or title data changes. Expanded can start with a damaged legacy list file and keeps that file available for recovery.
+- Episode artwork handles late image failures when switching between episodes. Unwatched episode previews still follow the spoiler blur setting.
+- The desktop player now applies **Default** at the start of each video. Saved presets still apply when you select **Apply preset**. The player also reports when the current source fails to open.
+
 ## What's new in 5.3.2
 
 - Black-bar detection crops up to three source pixels inside each confirmed edge to cut away thin dark lines. Tested with Ambient Blur, FSR, and Anime4K on the 5.3.0 player.

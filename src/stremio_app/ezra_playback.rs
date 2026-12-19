@@ -6,7 +6,6 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 pub const COMMAND: &str = "ezra-playback";
-pub const MEDIA_PRESET: &str = "media-preset-";
 pub const APPLY_PRESET: &str = "apply-preset-";
 
 const PRESETS: &str = include_str!("ezra_assets/presets.json");
@@ -282,11 +281,15 @@ impl Playback {
             "sharpening": sharpening, "report": report})
     }
 
-    pub fn apply_media_preset(&mut self, mpv: &Mpv, selection: &str, manual: bool) -> Result<()> {
-        // Repeated readiness for the same media must leave live edits alone.
-        if (!manual && self.preset_baseline.is_some())
-            || mpv.get_property::<i64>("video-params/w").unwrap_or(0) <= 0
-        {
+    pub fn apply_default_preset(&mut self, mpv: &Mpv) -> Result<()> {
+        if self.preset_baseline.is_some() {
+            return Ok(());
+        }
+        self.apply_media_preset(mpv, "0-0-1")
+    }
+
+    pub fn apply_media_preset(&mut self, mpv: &Mpv, selection: &str) -> Result<()> {
+        if mpv.get_property::<i64>("video-params/w").unwrap_or(0) <= 0 {
             return Ok(());
         }
         self.apply_preset(mpv, selection)
@@ -415,6 +418,44 @@ impl Playback {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn default_applies_to_loaded_video_and_does_not_undo_manual_edits() {
+        let mpv = Mpv::with_initializer(|initializer| {
+            initializer.set_property("config", "no")?;
+            initializer.set_property("load-scripts", "no")?;
+            initializer.set_property("vo", "null")?;
+            initializer.set_property("ao", "null")?;
+            initializer.set_property("keep-open", "yes")?;
+            initializer.set_property("pause", true)
+        })
+        .expect("test mpv");
+        mpv.command("loadfile", &["lavfi://color=c=blue:s=32x32:d=5"])
+            .unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while mpv.get_property::<i64>("video-params/w").unwrap_or(0) != 32 {
+            assert!(Instant::now() < deadline, "test video did not load");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let mut playback = Playback {
+            directory: PathBuf::from("test-shaders"),
+            presets: serde_json::from_str(PRESETS).unwrap(),
+            preset_baseline: None,
+        };
+        let blur = || mpv.get_property::<String>("border-background").unwrap();
+        mpv.set_property("border-background", "color").unwrap();
+        playback.apply_default_preset(&mpv).unwrap();
+        assert_eq!(blur(), "blur");
+        playback.apply_media_preset(&mpv, "7-0-0").unwrap();
+        playback.apply_default_preset(&mpv).unwrap();
+        assert_eq!(blur(), "color");
+        assert_eq!(playback.shader(&Playback::active_shaders(&mpv)).0, 7);
+        playback.restore_preset_baseline(&mpv).unwrap();
+        playback.apply_default_preset(&mpv).unwrap();
+        assert_eq!(blur(), "blur");
+        assert!(Playback::active_shaders(&mpv).is_empty());
+    }
 
     #[test]
     fn media_presets_validate_and_restore_the_unprofiled_configuration() {

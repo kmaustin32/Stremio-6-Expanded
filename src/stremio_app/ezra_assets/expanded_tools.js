@@ -46,15 +46,16 @@
         } catch {return null;}
     }
 
-    function applyDefaultPreset({loadId, ready}) {
+    function onVideoReady({loadId, ready}) {
         if (!Number.isSafeInteger(loadId) || loadId <= 0) return;
-        if (ready === false && (!playerLoad || loadId > playerLoad.id))
+        if (ready === false && (!playerLoad || loadId > playerLoad.id)) {
             playerLoad = {id:loadId};
+            playbackDialog?.resetForVideo();
+        }
         const load = playerLoad;
         if (ready !== true || !activePlayer() || load?.id !== loadId || load.ready) return;
         load.path = location.hash.split('?')[0];
         load.ready = true;
-        send(playerCommand, presetAction('media-preset', loadId, defaultPreset));
         if (playbackDialog?.open && playbackDialog.playerPath === load.path) playbackDialog.resetForVideo();
     }
 
@@ -442,7 +443,7 @@
             pending.delete(payload.requestId);
             receive?.(payload);
         } else if (name === 'expanded-playback-status') playbackDialog?.showStatus(payload);
-        else if (name === 'mpv-event-video-ready') applyDefaultPreset(payload);
+        else if (name === 'mpv-event-video-ready') onVideoReady(payload);
     });
 
     const activeHelp = () => /^#\/settings\/help\/?(?:\?|$)/.test(location.hash);

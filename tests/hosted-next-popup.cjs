@@ -3,7 +3,7 @@ const fs=require('node:fs');
 const path=require('node:path');
 const assert=require('node:assert/strict');
 const script=fs.readFileSync(path.join(__dirname,'../src/stremio_app/ezra_assets/next_episode.js'),'utf8');
-const {patch}=require('../src/stremio_app/ezra_assets/next_episode.js');
+const {patch,install}=require('../src/stremio_app/ezra_assets/next_episode.js');
 (async()=>{
  const browser=await chromium.launch({headless:true,executablePath:[process.env.STREMIO_TEST_BROWSER,
   'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe','C:/Program Files/Microsoft/Edge/Application/msedge.exe'].find(p=>p&&fs.existsSync(p))});
@@ -46,11 +46,48 @@ const {patch}=require('../src/stremio_app/ezra_assets/next_episode.js');
   assert.ok(outroGuard,'Manual next prompt does not overlap Skip Outro');
   assert.ok(updated.includes(`${settings}.bingeWatching,${settings}.nextVideoNotificationDuration`),'Duration updates refresh the outro effect');
   // The automatic end handler and manual Next callbacks must remain byte-for-byte intact.
-  let callbacks=0;
+  const callbacks=[];
   for(const match of original.matchAll(/\.useCallback\(function\(\)\{[^]*?\},\[[^\]]*\]\)/g)) {
-   if(match[0].includes('.nextVideo.deepLinks')) { callbacks++; assert.ok(updated.includes(match[0]),'Preserve native navigation and autoplay callbacks'); }
+   if(match[0].includes('.nextVideo.deepLinks')) {
+    callbacks.push(match[0]);
+    assert.ok(updated.includes(match[0]),'Preserve native navigation and autoplay callbacks');
+   }
   }
-  assert.ok(callbacks>=2,'Recognize both automatic-end and manual-next handlers');
+  const automatic=callbacks.find(callback=>callback.includes('.bingeWatching&&') && callback.includes(',!0)'));
+  const manual=callbacks.find(callback=>callback.includes(',!1,!1)'));
+  assert.ok(automatic && manual,'Recognize the native end and manual navigation callbacks');
+  const link = {source:'fixture'};
+  function navigation(callback, auto) {
+   const [functionBody, dependencies] = /^\.useCallback\(function\(\)\{([^]*)\},\[([^\]]*)\]\)$/.exec(callback).slice(1);
+   const [series] = /([\w$]+)\.nextVideo\.deepLinks/.exec(functionBody).slice(1);
+   const [live] = /!([\w$]+)(?:\)|&&null!==)/.exec(functionBody).slice(1);
+   const actual = [];
+   const call = /([\w$]+)\((?:[\w$]+\.nextVideo\.deepLinks|[\w$]+),[\w$.!]+(?:&&[\w$]+)?,![01]\)/.exec(functionBody);
+   assert.ok(call,'Recognize the native next-episode handler');
+   const names = [...new Set(dependencies.split(',').map(name => name.split('.')[0]))];
+   const values = Object.fromEntries(names.map(name => [name, () => {}]));
+   values[series] = {nextVideo:{id:'episode-2',deepLinks:link}};
+   values[live] = false;
+   values[call[1]] = (...args) => actual.push(args);
+   if (callback === automatic) {
+    const [,profile] = /([\w$]+)\.settings\.bingeWatching/.exec(call[0]);
+    const [,eligible] = /var [\w$]+=([\w$]+)\|\|/.exec(functionBody);
+    values[profile] = {settings:{bingeWatching:auto}};
+    values[eligible] = true;
+   }
+   Function(...names,functionBody)(...names.map(name => values[name]));
+   return actual;
+  }
+  assert.deepEqual(navigation(automatic,false),[[link,false,true]],'End of playback keeps automatic advancement off');
+  assert.deepEqual(navigation(automatic,true),[[link,true,true]],'End of playback preserves enabled Auto Play');
+  assert.deepEqual(navigation(manual,false),[[link,false,false]],'Watch now uses the native manual action once');
+  const respaced = original.replace(gate[0], gate[0].replaceAll('&&', ' && '))
+   .replace('onNextVideoRequested:', 'onNextVideoRequested : ');
+  assert.ok(patch(respaced).includes('(!'+live+'||'+settings+'.bingeWatching)'), 'Whitespace changes preserve the popup');
+  const unknown = Function('return function(){return {onNextVideoRequested:0,nextVideoNotificationDuration:0,bingeWatching:false}}')();
+  const factories = {player:unknown};
+  assert.throws(()=>install(factories),/Unrecognized/);
+  assert.equal(factories.player,unknown,'Unrecognized player keeps its native factory');
   assert.throws(()=>patch('unknown player'),/Unrecognized/);
   assert.throws(()=>patch(original+original),/Unrecognized/);
   console.log('PASS: current hosted player manual/automatic popup timing, Disabled, dismissal, final episode, seeking, live TV, outro overlap and unchanged end/navigation callbacks.');

@@ -8,6 +8,32 @@ const {install} = require(path.join(assets, 'library_adapter.js'));
 const {decodeLists, classifyLists, moveTitles, previewListImport, titleMetadata, compareMetadata, createTitleLookup} =
     require(path.join(assets, 'fork-lists.js'));
 
+test('subtitle cue patch handles generated dollar identifiers and skips unknown renderers', () => {
+    const script = fs.readFileSync(path.join(assets, 'subtitle_sizes.js'), 'utf8');
+    function run(renderer) {
+        const window = {chrome:{webview:{}}};
+        window.top = window;
+        const sizes = [75, 100, 125];
+        const require = () => ({SUBTITLES_SIZES:sizes});
+        require.m = {
+            1: () => ({SUBTITLES_SIZES:[75],DEFAULT_SUBTITLES_LANGUAGE:1}),
+            2: () => ({label:"SIZE",onExtraSubtitlesSizeChanged:fixture.SUBTITLES_SIZES}),
+            3: renderer,
+        };
+        vm.runInNewContext(script, {window,location:{origin:'https://web.stremio.com'},console});
+        window.webpackChunkstremio[0][2](require);
+        return {installed:window.__stremioExpandedSubtitleSizes,sizes,renderer:require.m[3]};
+    }
+    const result = run(($, $size) => ({name:"HTMLVideo",cue:"::cue",
+        size:25*parseInt($().fontSize,10),css:Math.floor(Math.max(0,parseInt($size,10))/25)+"vmin"}));
+    assert.equal(result.installed, true);
+    assert.deepEqual(result.sizes,[25,50,75,100,125]);
+    assert.deepEqual({...result.renderer(() => ({fontSize:'1.5'}), 37.5)},
+        {name:'HTMLVideo',cue:'::cue',size:38,css:'1.48vmin'});
+    const unknown = () => ({name:"HTMLVideo",cue:"::cue"});
+    assert.deepEqual(run(unknown), {installed:false,sizes:[75,100,125],renderer:unknown});
+});
+
 test('release sorting uses the original year, prefers exact dates and puts missing values last', () => {
     const regional = titleMetadata({imdbRating:'7.9',releaseInfo:'2000–2004',released:'2002-08-31T00:00:00Z'});
     const exact = titleMetadata({imdbRating:'10',year:2000,released:'2000-10-16T00:00:00Z'});

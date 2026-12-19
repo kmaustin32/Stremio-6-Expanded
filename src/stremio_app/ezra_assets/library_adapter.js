@@ -29,7 +29,7 @@
         }
 
         const isReact = exports => typeof exports?.createElement === 'function' && typeof exports.useEffect === 'function';
-        let components, styles, profile, notifications;
+        let components, styles, profile, notifications, usingExpandedLibrary = false;
         factories[library[0]] = scopedFactory(library[1], loaded => {
             if (loaded?.MainNavBars && loaded.LibItem) components = loaded;
             if (loaded?.['library-content'] && loaded['meta-items-container']) styles = loaded;
@@ -42,15 +42,19 @@
             if (typeof loaded?.useNavigate === 'function' && typeof loaded.useLocation === 'function') {
                 return {...loaded, useNavigate(...args) {
                     const navigate = loaded.useNavigate(...args);
-                    return (...params) => { if (!lists.hasListRoute()) return navigate(...params); };
+                    return (...params) => {
+                        if (!usingExpandedLibrary || !lists.hasListRoute()) return navigate(...params);
+                    };
                 }};
             }
             if (!isReact(loaded)) return loaded;
             return {...loaded, createElement(type, props, ...children) {
                 if (type !== components?.MainNavBars || props?.route !== 'library' || !styles)
                     return loaded.createElement(type, props, ...children);
-                return lists.library(loaded, type, components.LibItem, notifications, styles, profile,
+                const expanded = lists.library(loaded, type, components.LibItem, notifications, styles, profile,
                     props, children[0]);
+                usingExpandedLibrary = expanded !== null;
+                return expanded ?? loaded.createElement(type, props, ...children);
             }};
         });
 

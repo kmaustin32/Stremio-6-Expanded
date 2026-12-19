@@ -3,8 +3,8 @@
     if (window !== window.top || location.origin !== 'https://web.stremio.com' || !window.chrome?.webview) return;
 
     const smallerSizes = [25, 50];
-    const readCueSize = /25\*parseInt\((\w+(?:\.sheet\.cssRules\[0\]\.style|\(\))\.fontSize),10\)/g;
-    const writeCueSize = /Math\.floor\((Math\.max\(0,parseInt\(\w+,10\)\)\/25)\)\+"vmin"/g;
+    const readCueSize = /25\*parseInt\(([$\w]+(?:\.sheet\.cssRules\[0\]\.style|\(\))\.fontSize),10\)/g;
+    const writeCueSize = /Math\.floor\((Math\.max\(0,parseInt\([$\w]+,10\)\)\/25)\)\+"vmin"/g;
 
     function wrapSubtitleMenu(factory, sizes, nativeMinimum) {
         const wrapped = function (module, exports, require) {
@@ -49,8 +49,8 @@
         if ([...renderer.source.matchAll(readCueSize)].length !== 1 || [...renderer.source.matchAll(writeCueSize)].length !== 1)
             return false;
         // Keep fractional vmin in the HTML fallback and round only the displayed percentage.
-        const updated = renderer.source.replace(readCueSize, 'Math.round(25*parseFloat($1))')
-            .replace(writeCueSize, '$1+"vmin"');
+        const updated = renderer.source.replace(readCueSize, (_, size) => 'Math.round(25*parseFloat(' + size + '))')
+            .replace(writeCueSize, (_, size) => size + '+"vmin"');
         const render = Function(`"use strict";return (${updated.replace(/^\d+\(/, 'function(')});`)();
         render.toString = () => updated;
 

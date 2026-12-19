@@ -714,11 +714,12 @@
         const typeFilter = parseType(path.split('/')[2] ?? '');
         const [toolbar, content] = body.props.children;
         const [dropdown, sorting] = toolbar.props.children;
-        const cards = Array.isArray(content?.props.children) ?
+        const cards = Array.isArray(content?.props?.children) ?
             content.props.children.filter(card => card?.type === LibItem && typeof card.props._id === 'string') : [];
         const liveCards = new Map(cards.map(card => [card.props._id, card]));
         const metadataSort = metadataSorts.has(sort);
-        const localMode = Boolean(active || mostWatched || watchFilter !== null || metadataSort);
+        const needsLocalLibrary = Boolean(active || mostWatched || watchFilter !== null || metadataSort);
+        const localMode = needsLocalLibrary && data?.available === true;
         const canEdit = data?.editable === true;
         const selectionKey = path + '|' + activeId + '|' + watchFilter;
         React.useEffect(() => {
@@ -829,7 +830,7 @@
                 (watchFilter === null || Boolean(card.props.watched) === watchFilter));
         }
         const metadata = new Map(), requests = new Set();
-        if (metadataSort) {
+        if (localMode && metadataSort) {
             for (const {props} of matches) {
                 const saved = titleMetadata(items.get(props._id)), live = titleMetadata(props);
                 const rating = live.rating ?? saved.rating;
@@ -864,6 +865,8 @@
 
         return h(Nav, navProps, React.cloneElement(body, null, header,
             loading && h('p', {className: 'fork-list-notice', role: 'status'}, 'Looking up ratings and release dates...'),
+            needsLocalLibrary && data && !data.available && !data.error &&
+                h('p', {className: 'fork-list-notice', role: 'status'}, 'Showing the standard Library while saved title information is unavailable.'),
             view,
             (data?.error || notice) && h('p', {className: 'fork-list-notice', role: 'alert'}, data?.error || notice),
             data?.legacyUnreadable && h('p', {className: 'fork-list-notice', role: 'status'},
@@ -954,6 +957,7 @@
     if (window.top !== window.self || !window.chrome?.webview || window.__stremioForkLists ||
         location.origin !== 'https://web.stremio.com') return;
     window.addEventListener('pagehide', () => titleLookup?.flush());
+    let libraryLayoutChanged = false;
     window.__stremioForkLists = {
         async exportLists() {
             const uid = accountId(parse(localStorage.getItem('profile')));
@@ -988,10 +992,17 @@
         },
         library(React, Nav, LibItem, notifications, styles, profile, navProps, body) {
             const uid = accountId(profile);
-            const toolbar = body?.props?.children?.[0]?.props?.children;
-            if (!uid || navProps.route !== 'library' || !Array.isArray(toolbar) ||
-                !Array.isArray(toolbar[0]?.props?.options) || !Array.isArray(toolbar[1]?.props?.options))
-                return React.createElement(Nav, navProps, body);
+            const toolbar = Array.isArray(body?.props?.children) ? body.props.children[0]?.props?.children : null;
+            const supported = Array.isArray(toolbar) &&
+                Array.isArray(toolbar[0]?.props?.options) &&
+                toolbar[0].props.options.every(option => typeof option?.value === 'string') &&
+                Array.isArray(toolbar[1]?.props?.options) &&
+                toolbar[1].props.options.every(option => typeof option?.value === 'string');
+            if (libraryLayoutChanged !== Boolean(uid && !supported)) {
+                libraryLayoutChanged = Boolean(uid && !supported);
+                queueMicrotask(showCompatibilityNotice);
+            }
+            if (!uid || !supported) return null;
             return React.createElement(LibraryLists, {key: uid, React, Nav, LibItem, notifications, styles, navProps, body, uid});
         },
         menu(options, handler) {
@@ -1021,8 +1032,10 @@
     });
     function showCompatibilityNotice() {
         if (!document.body) return;
-        const unavailable = window.__stremioForkCustomListsPatched === false &&
-            /^#\/(?:library(?:[/?]|$)|(?:\?|$))/.test(location.hash || '#/');
+        const hash = location.hash || '#/';
+        const inLibrary = /^#\/library(?:[/?]|$)/.test(hash);
+        const unavailable = (window.__stremioForkCustomListsPatched === false &&
+            (inLibrary || /^#\/(?:\?|$)/.test(hash))) || (libraryLayoutChanged && inLibrary);
         const existing = document.getElementById('fork-list-compatibility');
         if (!unavailable) existing?.remove();
         else if (!existing) {

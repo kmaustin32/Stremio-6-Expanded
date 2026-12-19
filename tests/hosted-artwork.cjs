@@ -30,8 +30,11 @@ const artwork = ['next_episode.js','episode_artwork.js','artwork.js'].map(name =
                 contentType:'image/svg+xml', body:'<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#7272c2"/><circle cx="160" cy="90" r="50" fill="#dea066"/></svg>'});
         });
         const seasonEntries = [1,2].flatMap(season=>Array.from({length:27},(_,i)=>({season,episode:i+1})));
-        await page.route('https://v3-cinemeta.strem.io/meta/series/tt0290223.json',route=>{
+        let releaseCatalog;
+        const catalogGate = new Promise(resolve => {releaseCatalog = resolve;});
+        await page.route('https://v3-cinemeta.strem.io/meta/series/tt0290223.json',async route=>{
             metadataRequests++;
+            await catalogGate;
             return route.fulfill({json:{meta:{id:'tt0290223',videos:[...seasonEntries,
                 ...[1,2].map(episode=>({id:`tt0290223:3:${episode}`,season:3,episode,
                     thumbnail:`https://episodes.metahub.space/tt0290223/3/${episode}/w780.jpg`}))]}}});
@@ -189,7 +192,22 @@ const artwork = ['next_episode.js','episode_artwork.js','artwork.js'].map(name =
         }
         await episodeCheck(3,false,'/3/3/w780.jpg');
         assert.equal(metadataRequests,0,'A working episode image does not fetch an extra catalog');
-        await episodeCheck(2);
+        await page.evaluate(() => window.changeArtwork({id:2,anime:true,alt:undefined,noThumbnail:true}));
+        await page.waitForFunction(() => {
+            const root = document.querySelector('[data-artwork-scope="next"]');
+            for (const img of root?.querySelectorAll('img') || []) img.loading = 'eager';
+            return root && !root.querySelector('img');
+        });
+        const lookupDeadline = Date.now() + 3500;
+        while (metadataRequests === 0 && Date.now() < lookupDeadline) {
+            await new Promise(resolve => setTimeout(resolve, 25));
+        }
+        assert.equal(metadataRequests,1,'The first episode entered the shared catalog lookup');
+        await episodeCheck(3,false,'/3/3/w780.jpg');
+        releaseCatalog();
+        await episodeCheck(1);
+        assert.equal(await page.locator('[data-artwork-scope="next"] img[src$="/1/56/w780.jpg"]').count(),0,
+            'A late catalog response cannot show the previous next episode image');
         await episodeCheck(1);
         await episodeCheck(1,true);
         await page.evaluate(()=>window.changeArtwork({samePoster:true}));

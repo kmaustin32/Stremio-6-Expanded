@@ -422,6 +422,14 @@ mod tests {
 
     #[test]
     fn default_applies_to_loaded_video_and_does_not_undo_manual_edits() {
+        let file = std::env::temp_dir().join(format!("{}.y4m", uuid::Uuid::new_v4()));
+        let mut video = b"YUV4MPEG2 W32 H32 F25:1 Ip A1:1 C420jpeg\n".to_vec();
+        for _ in 0..5 {
+            video.extend_from_slice(b"FRAME\n");
+            video.extend_from_slice(&[64; 32 * 32]);
+            video.extend_from_slice(&[128; 32 * 32 / 2]);
+        }
+        fs::write(&file, video).unwrap();
         let mpv = Mpv::with_initializer(|initializer| {
             initializer.set_property("config", "no")?;
             initializer.set_property("load-scripts", "no")?;
@@ -431,8 +439,7 @@ mod tests {
             initializer.set_property("pause", true)
         })
         .expect("test mpv");
-        mpv.command("loadfile", &["lavfi://color=c=blue:s=32x32:d=5"])
-            .unwrap();
+        mpv.command("loadfile", &[&file.to_string_lossy()]).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         while mpv.get_property::<i64>("video-params/w").unwrap_or(0) != 32 {
             assert!(Instant::now() < deadline, "test video did not load");
@@ -455,6 +462,8 @@ mod tests {
         playback.apply_default_preset(&mpv).unwrap();
         assert_eq!(blur(), "blur");
         assert!(Playback::active_shaders(&mpv).is_empty());
+        drop(mpv);
+        fs::remove_file(file).unwrap();
     }
 
     #[test]

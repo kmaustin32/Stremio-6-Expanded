@@ -4,7 +4,7 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
-## What's new in 5.3.3 Beta 1
+## What's new in 5.3.3 Beta 2
 
 - The 25% and 50% subtitle sizes survive more changes in the hosted Stremio interface. The manual **Watch now** prompt has additional compatibility checks for both Auto Play settings.
 - Library stays usable when the hosted interface or title data changes. Expanded can start with a damaged legacy list file and keeps that file available for recovery.

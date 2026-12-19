@@ -279,6 +279,20 @@ impl VideoReadyState {
         }
     }
 
+    fn finish_file(
+        &mut self,
+        event: &libmpv2_sys::mpv_event_end_file,
+    ) -> Option<PlayerResponse<'static>> {
+        let report = self.should_report_end(event);
+        self.end_file(event);
+        report.then(|| {
+            PlayerResponse(
+                "mpv-event-ended",
+                PlayerEvent::End(PlayerEnded::from_end_reason(event.reason)),
+            )
+        })
+    }
+
     fn end_file(&mut self, event: &libmpv2_sys::mpv_event_end_file) {
         if self.active_entry == Some(event.playlist_entry_id) {
             self.active_entry = None;
@@ -893,15 +907,9 @@ fn create_event_thread(
                     let mut state = video_ready_state
                         .lock()
                         .expect("cannot lock video readiness state");
-                    let report = state.should_report_end(ended);
-                    state.end_file(ended);
-                    if !report {
+                    let Some(response) = state.finish_file(ended) else {
                         continue;
-                    }
-                    let response = PlayerResponse(
-                        "mpv-event-ended",
-                        PlayerEvent::End(PlayerEnded::from_end_reason(ended.reason)),
-                    );
+                    };
                     // Publish before a new load can send its loading state.
                     if rpc_response_sender
                         .send(RPCResponse::response_message(response.to_value()))
@@ -1206,11 +1214,8 @@ fn create_message_thread(
 
 #[cfg(test)]
 mod tests {
-    use super::{create_event_thread, is_spdif_fallback, loadfile_entry, Mpv, VideoReadyState};
-    use std::{
-        sync::{Arc, Mutex},
-        time::Duration,
-    };
+    use super::{is_spdif_fallback, loadfile_entry, mpv_event_id, Mpv, VideoReadyState};
+    use std::time::{Duration, Instant};
 
     #[test]
     fn mpv_identifies_each_load_request() {
@@ -1313,41 +1318,35 @@ mod tests {
             init.set_property("ao", "null")
         })
         .expect("test mpv");
-        let state = Arc::new(Mutex::new(VideoReadyState::default()));
-        let (_observe_sender, observe_receiver) = flume::unbounded();
-        let (response_sender, response_receiver) = flume::unbounded();
-        let (ready_sender, _ready_receiver) = flume::unbounded();
-        let thread = create_event_thread(
-            mpv.create_client(None).unwrap(),
-            observe_receiver,
-            response_sender,
-            Arc::clone(&state),
-            ready_sender,
-        );
+        let mut state = VideoReadyState::default();
         let missing = std::env::temp_dir().join(format!("{}.mp4", uuid::Uuid::new_v4()));
-        {
-            let mut state = state.lock().unwrap();
-            state.begin_transition();
-            let entry = loadfile_entry(
-                &mpv,
-                &["loadfile".into(), missing.to_string_lossy().into_owned()],
-            )
-            .unwrap();
-            state.expect_entry(entry);
-            let superseded = libmpv2_sys::mpv_event_end_file {
-                reason: libmpv2::mpv_end_file_reason::Error,
-                error: -13,
-                playlist_entry_id: entry - 1,
-                playlist_insert_id: 0,
-                playlist_insert_num_entries: 0,
-            };
-            assert!(!state.should_report_end(&superseded));
-        }
-        let response = response_receiver.recv_timeout(Duration::from_secs(5));
-        mpv.command("quit", &[]).unwrap();
-        thread.join().unwrap();
-        let response: serde_json::Value = serde_json::from_str(&response.unwrap()).unwrap();
-        assert_eq!(response["args"][0], "mpv-event-ended");
-        assert_eq!(response["args"][1]["reason"], "error");
+        state.begin_transition();
+        let entry = loadfile_entry(
+            &mpv,
+            &["loadfile".into(), missing.to_string_lossy().into_owned()],
+        )
+        .unwrap();
+        state.expect_entry(entry);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let response = loop {
+            assert!(
+                Instant::now() < deadline,
+                "mpv did not report the failed load"
+            );
+            // Read the real event on this test client without observing Windows audio devices.
+            let event = unsafe { &*libmpv2_sys::mpv_wait_event(mpv.ctx.as_ptr(), 0.1) };
+            if event.event_id == mpv_event_id::EndFile {
+                let failed = unsafe { &*event.data.cast::<libmpv2_sys::mpv_event_end_file>() };
+                assert!(failed.error < 0);
+                let superseded = libmpv2_sys::mpv_event_end_file {
+                    playlist_entry_id: entry - 1,
+                    ..*failed
+                };
+                assert!(state.finish_file(&superseded).is_none());
+                break state.finish_file(failed).unwrap().to_value().unwrap();
+            }
+        };
+        assert_eq!(response[0], "mpv-event-ended");
+        assert_eq!(response[1]["reason"], "error");
     }
 }

@@ -46,7 +46,7 @@
         } catch {return null;}
     }
 
-    function onVideoReady({loadId, ready}) {
+    function onVideoReady({loadId, ready, globalPresetApplied}) {
         if (!Number.isSafeInteger(loadId) || loadId <= 0) return;
         if (ready === false && (!playerLoad || loadId > playerLoad.id)) {
             playerLoad = {id:loadId};
@@ -56,12 +56,22 @@
         if (ready !== true || !activePlayer() || load?.id !== loadId || load.ready) return;
         load.path = location.hash.split('?')[0];
         load.ready = true;
+        load.globalPresetApplied = globalPresetApplied === true;
         if (playbackDialog?.open && playbackDialog.playerPath === load.path) playbackDialog.resetForVideo();
     }
 
-    function presetAction(command, loadId, preset) {
+    function presetValue(preset) {
         const {shader, sharpening, blur} = preset;
-        return [command, loadId, shader, sharpening, Number(blur)].join('-');
+        return [shader, sharpening, Number(blur)].join('-');
+    }
+
+    function syncGlobalPreset() {
+        const preset = readPreset(globalPresetKey);
+        try {
+            send(playerCommand, 'set-global-preset-' + (preset ? presetValue(preset) : ''));
+        } catch (error) {
+            console.error('Could not send the Global playback preset to the desktop player.', error);
+        }
     }
 
     function updateRequest(action, details) {
@@ -288,6 +298,9 @@
         presetLabel.htmlFor = scope.id;
         const presetSummary = element('span');
         let videoStatus;
+        const startupScope = () => playerLoad?.path === popup.playerPath && playerLoad.globalPresetApplied &&
+            readPreset(globalPresetKey) ? globalPresetKey : 'default';
+        scope.value = startupScope();
         const selectedPreset = () => scope.value === 'default'
             ? defaultPreset : readPreset(scope.value);
         const canApplyPreset = preset => preset && videoStatus?.ready && playerLoad?.ready &&
@@ -296,7 +309,7 @@
             const preset = selectedPreset();
             if (!canApplyPreset(preset)) return;
             applySharpening();
-            operate(presetAction('apply-preset', playerLoad.id, preset));
+            operate('apply-preset-' + playerLoad.id + '-' + presetValue(preset));
         }
         const applySaved = button('Apply preset', applySelectedPreset);
         const saveDefault = button('Save current preset', () => {
@@ -316,6 +329,7 @@
             try {
                 if (preset) localStorage.setItem(scope.value, JSON.stringify(preset));
                 else localStorage.removeItem(scope.value);
+                if (scope.value === globalPresetKey) syncGlobalPreset();
                 showSavedPreset();
                 feedback = preset ? 'Preset saved for future playback.' : 'Saved preset cleared.';
             } catch {
@@ -340,7 +354,7 @@
         popup.resetForVideo = () => {
             cancelAnimationFrame(sharpenFrame);
             sharpenFrame = undefined;
-            scope.value = 'default';
+            scope.value = startupScope();
             feedback = '';
             showSavedPreset();
             renderMessage();
@@ -730,6 +744,11 @@
         if (dialogOpen) playbackDialog.close();
         else showPlayback();
     }, true);
+    // Queue the stored preference before the hosted player can request its first load.
+    syncGlobalPreset();
+    window.addEventListener('storage', event => {
+        if (event.key === globalPresetKey || event.key === null) syncGlobalPreset();
+    });
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once: true});
     else start();
 })();

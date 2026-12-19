@@ -91,10 +91,8 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - Improves compatibility for the 25% and 50% subtitle sizes and the manual Watch now prompt.
-          - Keeps the standard Library usable when the hosted layout or title data changes, and handles damaged legacy list files.
-          - Keeps late image failures from affecting the next episode's artwork.
-          - Applies the Default preset in the desktop player and reports failed media loads.
+          - Playback Tools applies your saved Global preset once each video is ready.
+          - Videos start on Default if Global has not been saved or has been cleared. Anime and Live Action presets remain available through Apply preset.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

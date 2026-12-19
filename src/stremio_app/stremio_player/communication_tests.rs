@@ -9,10 +9,17 @@ use serde_test::{assert_tokens, Token};
 #[test]
 fn video_ready_response() {
     assert_eq!(
-        PlayerResponse::video_ready(7, true).to_value(),
+        PlayerResponse::video_ready(7, true, false).to_value(),
         Some(serde_json::json!([
             "mpv-event-video-ready",
             { "loadId": 7, "ready": true }
+        ]))
+    );
+    assert_eq!(
+        PlayerResponse::video_ready(8, true, true).to_value(),
+        Some(serde_json::json!([
+            "mpv-event-video-ready",
+            { "loadId": 8, "ready": true, "globalPresetApplied": true }
         ]))
     );
 }

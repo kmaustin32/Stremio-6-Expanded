@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 pub const COMMAND: &str = "ezra-playback";
 pub const APPLY_PRESET: &str = "apply-preset-";
+pub const SET_GLOBAL_PRESET: &str = "set-global-preset-";
 
 const PRESETS: &str = include_str!("ezra_assets/presets.json");
 const DETECTOR: &str = "fork_bar_detection.lua";
@@ -41,10 +42,24 @@ struct Preset {
     files: Vec<String>,
 }
 
+#[derive(Clone, Copy)]
+struct PlaybackPreset {
+    shader: usize,
+    sharpening: u8,
+    blur: bool,
+}
+
+const DEFAULT_PLAYBACK_PRESET: PlaybackPreset = PlaybackPreset {
+    shader: 0,
+    sharpening: 0,
+    blur: true,
+};
+
 pub struct Playback {
     directory: PathBuf,
     presets: Vec<Preset>,
     preset_baseline: Option<PresetBaseline>,
+    global_preset: Option<PlaybackPreset>,
 }
 
 struct PresetBaseline {
@@ -105,6 +120,7 @@ impl Playback {
             directory,
             presets: serde_json::from_str(PRESETS)?,
             preset_baseline: None,
+            global_preset: None,
         })
     }
 
@@ -281,51 +297,79 @@ impl Playback {
             "sharpening": sharpening, "report": report})
     }
 
-    pub fn apply_default_preset(&mut self, mpv: &Mpv) -> Result<()> {
-        if self.preset_baseline.is_some() {
-            return Ok(());
+    pub fn set_global_preset(&mut self, selection: &str) -> Result<()> {
+        if selection.is_empty() {
+            self.global_preset = None;
+        } else {
+            self.global_preset = Some(self.parse_preset(selection)?);
         }
-        self.apply_media_preset(mpv, "0-0-1")
+        Ok(())
+    }
+
+    pub fn apply_startup_preset(&mut self, mpv: &Mpv) -> Result<bool> {
+        if self.preset_baseline.is_some()
+            || mpv.get_property::<i64>("video-params/w").unwrap_or(0) <= 0
+        {
+            return Ok(false);
+        }
+        if let Some(preset) = self.global_preset {
+            match self.apply_preset(mpv, preset) {
+                Ok(()) => return Ok(true),
+                Err(error) => eprintln!("Could not apply the Global playback preset: {error:#}"),
+            }
+        }
+        self.apply_preset(mpv, DEFAULT_PLAYBACK_PRESET)?;
+        Ok(false)
     }
 
     pub fn apply_media_preset(&mut self, mpv: &Mpv, selection: &str) -> Result<()> {
         if mpv.get_property::<i64>("video-params/w").unwrap_or(0) <= 0 {
             return Ok(());
         }
-        self.apply_preset(mpv, selection)
+        self.apply_preset(mpv, self.parse_preset(selection)?)
     }
 
-    fn apply_preset(&mut self, mpv: &Mpv, selection: &str) -> Result<()> {
+    fn parse_preset(&self, selection: &str) -> Result<PlaybackPreset> {
         let mut parts = selection.split('-');
-        let shader = parts.next().and_then(|value| value.parse::<usize>().ok());
-        let enhancement = parts.next().and_then(|value| value.parse::<u8>().ok());
-        let blur = match parts.next() {
-            Some("0") => "color",
-            Some("1") => "blur",
-            _ => return Err(anyhow!("Invalid ambient blur in default preset")),
-        };
-        let files = match shader {
-            Some(0) => &[][..],
-            Some(index) => self
-                .presets
-                .get(index - 1)
-                .context("Invalid default upscaler")?
-                .files
-                .as_slice(),
-            None => return Err(anyhow!("Invalid default upscaler")),
-        };
-        let amount = enhancement
+        let shader = parts
+            .next()
+            .and_then(|value| value.parse::<usize>().ok())
+            .filter(|value| *value <= self.presets.len())
+            .context("Invalid preset upscaler")?;
+        let sharpening = parts
+            .next()
+            .and_then(|value| value.parse::<u8>().ok())
             .filter(|value| *value <= MAX_SHARPENING)
-            .context("Invalid default Enhancement")?;
-        anyhow::ensure!(parts.next().is_none(), "Invalid default preset");
+            .context("Invalid preset Enhancement")?;
+        let blur = match parts.next() {
+            Some("0") => false,
+            Some("1") => true,
+            _ => return Err(anyhow!("Invalid preset ambient blur")),
+        };
+        anyhow::ensure!(parts.next().is_none(), "Invalid playback preset");
+        Ok(PlaybackPreset {
+            shader,
+            sharpening,
+            blur,
+        })
+    }
+
+    fn apply_preset(&mut self, mpv: &Mpv, preset: PlaybackPreset) -> Result<()> {
+        let files = preset
+            .shader
+            .checked_sub(1)
+            .map_or(&[][..], |index| self.presets[index].files.as_slice());
         let gpu_next = mpv
             .get_property::<String>("current-vo")
             .is_ok_and(|vo| vo == "gpu-next");
         let before = PresetBaseline::capture(mpv)?;
         let result = (|| {
             self.set_upscaling(mpv, files)?;
-            self.set_sharpening(mpv, if gpu_next { amount } else { 0 })?;
-            mpv.set_property("border-background", blur)?;
+            self.set_sharpening(mpv, if gpu_next { preset.sharpening } else { 0 })?;
+            mpv.set_property(
+                "border-background",
+                if preset.blur { "blur" } else { "color" },
+            )?;
             Ok(())
         })();
         if result.is_err() {
@@ -421,7 +465,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     #[test]
-    fn default_applies_to_loaded_video_and_does_not_undo_manual_edits() {
+    fn global_applies_after_load_and_default_takes_over_when_cleared() {
         let file = std::env::temp_dir().join(format!("{}.y4m", uuid::Uuid::new_v4()));
         let mut video = b"YUV4MPEG2 W32 H32 F25:1 Ip A1:1 C420jpeg\n".to_vec();
         for _ in 0..5 {
@@ -439,27 +483,53 @@ mod tests {
             initializer.set_property("pause", true)
         })
         .expect("test mpv");
+        let mut playback = Playback {
+            directory: PathBuf::from("test-shaders"),
+            presets: serde_json::from_str(PRESETS).unwrap(),
+            preset_baseline: None,
+            global_preset: None,
+        };
+        let blur = || mpv.get_property::<String>("border-background").unwrap();
+        mpv.set_property("border-background", "blur").unwrap();
+        playback.set_global_preset("7-75-0").unwrap();
+        assert!(!playback.apply_startup_preset(&mpv).unwrap());
+        assert_eq!(blur(), "blur");
+        assert!(Playback::active_shaders(&mpv).is_empty());
         mpv.command("loadfile", &[&file.to_string_lossy()]).unwrap();
         let deadline = Instant::now() + Duration::from_secs(5);
         while mpv.get_property::<i64>("video-params/w").unwrap_or(0) != 32 {
             assert!(Instant::now() < deadline, "test video did not load");
             std::thread::sleep(Duration::from_millis(20));
         }
-        let mut playback = Playback {
-            directory: PathBuf::from("test-shaders"),
-            presets: serde_json::from_str(PRESETS).unwrap(),
-            preset_baseline: None,
-        };
-        let blur = || mpv.get_property::<String>("border-background").unwrap();
-        mpv.set_property("border-background", "color").unwrap();
-        playback.apply_default_preset(&mpv).unwrap();
-        assert_eq!(blur(), "blur");
-        playback.apply_media_preset(&mpv, "7-0-0").unwrap();
-        playback.apply_default_preset(&mpv).unwrap();
+        assert!(playback.apply_startup_preset(&mpv).unwrap());
         assert_eq!(blur(), "color");
         assert_eq!(playback.shader(&Playback::active_shaders(&mpv)).0, 7);
+        playback.apply_media_preset(&mpv, "1-0-1").unwrap();
+        assert!(!playback.apply_startup_preset(&mpv).unwrap());
+        assert_eq!(blur(), "blur");
+        assert_eq!(playback.shader(&Playback::active_shaders(&mpv)).0, 1);
+        playback.set_global_preset("0-0-0").unwrap();
+        assert_eq!(blur(), "blur", "saving Global is for the next load");
         playback.restore_preset_baseline(&mpv).unwrap();
-        playback.apply_default_preset(&mpv).unwrap();
+        assert!(playback.apply_startup_preset(&mpv).unwrap());
+        assert_eq!(blur(), "color");
+        assert!(Playback::active_shaders(&mpv).is_empty());
+        playback.set_global_preset("").unwrap();
+        assert_eq!(
+            blur(),
+            "color",
+            "clearing Global leaves the current video alone"
+        );
+        playback.restore_preset_baseline(&mpv).unwrap();
+        assert!(!playback.apply_startup_preset(&mpv).unwrap());
+        assert_eq!(blur(), "blur");
+        assert!(Playback::active_shaders(&mpv).is_empty());
+
+        // A Global preset can fail to apply even after its values were validated.
+        playback.restore_preset_baseline(&mpv).unwrap();
+        playback.directory = PathBuf::from("test;shaders");
+        playback.set_global_preset("7-75-0").unwrap();
+        assert!(!playback.apply_startup_preset(&mpv).unwrap());
         assert_eq!(blur(), "blur");
         assert!(Playback::active_shaders(&mpv).is_empty());
         drop(mpv);
@@ -478,6 +548,7 @@ mod tests {
             directory: PathBuf::from("test-shaders"),
             presets: serde_json::from_str(PRESETS).expect("test presets"),
             preset_baseline: None,
+            global_preset: None,
         };
         mpv.set_property("glsl-shaders", "custom-one.glsl;custom-two.glsl")
             .unwrap();
@@ -486,11 +557,14 @@ mod tests {
         mpv.set_property("border-background", "color").unwrap();
         let original_shaders = Playback::active_shaders(&mpv);
         for invalid in ["8-40-1", "7-151-1", "7-40-on", "7-40-1-extra"] {
-            assert!(playback.apply_preset(&mpv, invalid).is_err());
+            assert!(playback.set_global_preset(invalid).is_err());
             assert!(playback.preset_baseline.is_none());
+            assert!(playback.global_preset.is_none());
             assert_eq!(Playback::active_shaders(&mpv), original_shaders);
         }
-        playback.apply_preset(&mpv, "7-120-1").unwrap();
+        playback
+            .apply_preset(&mpv, playback.parse_preset("7-120-1").unwrap())
+            .unwrap();
         assert!(playback.preset_baseline.is_some());
         assert_eq!(playback.shader(&Playback::active_shaders(&mpv)).0, 7);
         assert_eq!(
@@ -498,7 +572,9 @@ mod tests {
             "blur"
         );
         assert!(!playback.is_sharpening_active(&Playback::active_shaders(&mpv)));
-        playback.apply_preset(&mpv, "1-80-0").unwrap();
+        playback
+            .apply_preset(&mpv, playback.parse_preset("1-80-0").unwrap())
+            .unwrap();
         assert_eq!(playback.shader(&Playback::active_shaders(&mpv)).0, 1);
         playback.restore_preset_baseline(&mpv).unwrap();
         assert_eq!(Playback::active_shaders(&mpv), original_shaders);
@@ -510,11 +586,15 @@ mod tests {
             mpv.get_property::<String>("glsl-shader-opts").unwrap(),
             "other/strength=5"
         );
-        playback.apply_preset(&mpv, "1-0-1").unwrap();
+        playback
+            .apply_preset(&mpv, playback.parse_preset("1-0-1").unwrap())
+            .unwrap();
         assert_eq!(playback.shader(&Playback::active_shaders(&mpv)).0, 1);
         playback.set_sharpening(&mpv, 75).unwrap();
         assert!(playback.is_sharpening_active(&Playback::active_shaders(&mpv)));
-        playback.apply_preset(&mpv, "0-0-0").unwrap();
+        playback
+            .apply_preset(&mpv, playback.parse_preset("0-0-0").unwrap())
+            .unwrap();
         assert!(Playback::active_shaders(&mpv).is_empty());
         assert_eq!(
             mpv.get_property::<String>("glsl-shader-opts").unwrap(),

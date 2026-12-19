@@ -332,12 +332,15 @@ impl VideoReadyState {
 
 type SharedVideoReadyState = Arc<Mutex<VideoReadyState>>;
 
-fn video_ready_response(load_id: u64, ready: bool) -> String {
-    RPCResponse::response_message(PlayerResponse::video_ready(load_id, ready).to_value())
-}
-
-fn send_video_ready(rpc_response_sender: &Sender<String>, load_id: u64, ready: bool) {
-    if let Err(error) = rpc_response_sender.send(video_ready_response(load_id, ready)) {
+fn send_video_ready(
+    rpc_response_sender: &Sender<String>,
+    load_id: u64,
+    ready: bool,
+    global_applied: bool,
+) {
+    let response = PlayerResponse::video_ready(load_id, ready, global_applied);
+    if let Err(error) = rpc_response_sender.send(RPCResponse::response_message(response.to_value()))
+    {
         eprintln!("failed to send video readiness: {error}");
     }
 }
@@ -1021,7 +1024,7 @@ fn create_message_thread(
                         .lock()
                         .expect("cannot lock video readiness state");
                     let load_id = state.begin_transition();
-                    send_video_ready(&rpc_response_sender, load_id, false);
+                    send_video_ready(&rpc_response_sender, load_id, false, false);
                     if loads_file {
                         // Install the entry ID before the event thread can handle the start.
                         match loadfile_entry(&mpv, &parts) {
@@ -1076,12 +1079,16 @@ fn create_message_thread(
                         .lock()
                         .expect("cannot lock video readiness state");
                     if state.is_ready(load_id) {
+                        let mut global_applied = false;
                         if let Ok(playback) = &mut ezra_playback {
-                            if let Err(error) = playback.apply_default_preset(&mpv) {
-                                eprintln!("Could not apply Default playback preset: {error:#}");
+                            match playback.apply_startup_preset(&mpv) {
+                                Ok(applied) => global_applied = applied,
+                                Err(error) => eprintln!(
+                                    "Could not apply the playback startup preset: {error:#}"
+                                ),
                             }
                         }
-                        send_video_ready(&rpc_response_sender, load_id, true);
+                        send_video_ready(&rpc_response_sender, load_id, true, global_applied);
                     }
                     continue;
                 }
@@ -1090,6 +1097,16 @@ fn create_message_thread(
             if let Ok((crate::stremio_app::ezra_playback::COMMAND, action)) =
                 serde_json::from_str::<(&str, &str)>(&msg)
             {
+                if let Some(selection) =
+                    action.strip_prefix(crate::stremio_app::ezra_playback::SET_GLOBAL_PRESET)
+                {
+                    if let Ok(playback) = &mut ezra_playback {
+                        if let Err(error) = playback.set_global_preset(selection) {
+                            eprintln!("Could not update the Global playback preset: {error:#}");
+                        }
+                    }
+                    continue;
+                }
                 if action == "status" {
                     let status = ezra_playback
                         .as_ref()

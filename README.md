@@ -4,6 +4,10 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.3.4
+
+- Playback Tools applies your saved **Global** preset once the video is ready. If you haven't saved Global, playback starts on **Default**. Changes to Global take effect on the next video unless you choose **Apply preset** for the current video.
+
 ## What's new in 5.3.3
 
 - **Subtitle sizes and next episode.** The 25% and 50% subtitle options and the manual **Watch now** prompt are more resilient to Stremio web interface changes. The prompt can appear with Auto Play off when the countdown is enabled.
@@ -110,6 +114,8 @@ Go to **Settings → Help and about** to see the installed Expanded version and 
 ## Playback
 
 Open **Playback Tools** above the seek bar for ambient border blur, black-bar detection and restore, upscaling, and sharpening. The translucent panel follows the selected Stremio theme. Select **Copy playback report** to copy decoder, dropped-frame, buffer, and processing information. The report omits titles, filenames, stream URLs, and account details.
+
+To set up your usual playback settings, select **Global** under **Playback preset** and choose **Save current preset**. Each video starts with Global if you've saved it. Choose **Clear preset** with Global selected to use Default on future videos. **Anime** and **Live Action** are available through **Apply preset** for the current video.
 
 | Shortcut | Action |
 | --- | --- |

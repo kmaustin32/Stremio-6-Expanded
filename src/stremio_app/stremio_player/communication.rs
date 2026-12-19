@@ -87,6 +87,8 @@ pub struct PlayerError {
 pub struct PlayerVideoReady {
     pub load_id: u64,
     pub ready: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub global_preset_applied: Option<bool>,
 }
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(untagged)]
@@ -100,10 +102,14 @@ pub enum PlayerEvent {
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct PlayerResponse<'a>(pub &'a str, pub PlayerEvent);
 impl PlayerResponse<'_> {
-    pub fn video_ready(load_id: u64, ready: bool) -> PlayerResponse<'static> {
+    pub fn video_ready(load_id: u64, ready: bool, global_applied: bool) -> PlayerResponse<'static> {
         PlayerResponse(
             "mpv-event-video-ready",
-            PlayerEvent::VideoReady(PlayerVideoReady { load_id, ready }),
+            PlayerEvent::VideoReady(PlayerVideoReady {
+                load_id,
+                ready,
+                global_preset_applied: global_applied.then_some(true),
+            }),
         )
     }
 

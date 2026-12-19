@@ -4,12 +4,12 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
-## What's new in 5.3.3 Beta 2
+## What's new in 5.3.3
 
-- The 25% and 50% subtitle sizes survive more changes in the hosted Stremio interface. The manual **Watch now** prompt has additional compatibility checks for both Auto Play settings.
-- Library stays usable when the hosted interface or title data changes. Expanded can start with a damaged legacy list file and keeps that file available for recovery.
-- Episode artwork handles late image failures when switching between episodes. Unwatched episode previews still follow the spoiler blur setting.
-- The desktop player now applies **Default** at the start of each video. Saved presets still apply when you select **Apply preset**. The player also reports when the current source fails to open.
+- **Subtitle sizes and next episode.** The 25% and 50% subtitle options and the manual **Watch now** prompt are more resilient to Stremio web interface changes. The prompt can appear with Auto Play off when the countdown is enabled.
+- **Library.** The standard Library stays usable when Expanded cannot recognize the layout or read title data. Expanded can initialize custom lists even if a legacy list file is damaged. The old file remains available for recovery.
+- **Episode artwork.** Late image failures are ignored after you switch episodes. Unwatched previews keep their spoiler blur through artwork fallbacks.
+- **Playback Tools.** The desktop player applies **Default** when each video starts. Choose **Apply preset** to use a saved preset for that video. The player also reports when the current source fails to open.
 
 ## What's new in 5.3.2
 

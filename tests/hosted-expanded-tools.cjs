@@ -76,6 +76,7 @@ async function assertInsetFocus(control, accent) {
             window.qt = {webChannelTransport: {send: raw => bridge.postMessage(raw)}};
             window.updateCalls = [];
             window.playerCalls = [];
+            window.recoveryCalls = [];
             const send = (name, data) => {
                 const event = {data:JSON.stringify({id:1,type:1,object:'transport',args:[name,data]})};
                 window.qt.webChannelTransport.onmessage?.(event);
@@ -120,6 +121,10 @@ async function assertInsetFocus(control, accent) {
                     queueMicrotask(() => send(method,{requestId:arg.requestId,...value}));
                 }
                 if (method === 'ezra-playback') {
+                    if (arg === 'recovery-on' || arg === 'recovery-off') {
+                        window.recoveryCalls.push(arg);
+                        return;
+                    }
                     if (arg.startsWith('set-global-preset-')) {
                         const value = arg.slice('set-global-preset-'.length);
                         const [shader, sharpening, blur] = value.split('-').map(Number);
@@ -147,12 +152,12 @@ async function assertInsetFocus(control, accent) {
                         blur = preset[4] === '1';
                     }
                     if (arg === 'status') queueMicrotask(() => send('expanded-playback-status',{
-                        ready:true,blur,shader,crop,sharpening,sharpeningAvailable:!window.fixtureDisableSharpening,cropMessage:crop === 'locked' ?
+                        ready:true,blur,shader,crop,sharpening,recovery:window.fixtureRecovery,sharpeningAvailable:!window.fixtureDisableSharpening,cropMessage:crop === 'locked' ?
                             'Black bars cropped. Ctrl+Shift+C restores the full frame.' :
                             crop === 'detecting' ? 'Detecting black bars. Keep the video playing.' : '',
                         report:{version:window.fixtureExpandedVersion,resolution:'1920 x 1080',codec:'h264',hardwareDecoder:'d3d11va',
                             output:'gpu-next',fps:24,renderDropped:2,decoderDropped:0,buffering:true,bufferPercent:33,
-                            bufferSeconds:2.4,videoFilters:false,upscaling:shader ? 'FSR' : 'Off',borderBlur:blur,sharpening,
+                            bufferSeconds:2.4,recovery:window.fixtureRecovery,videoFilters:false,upscaling:shader ? 'FSR' : 'Off',borderBlur:blur,sharpening,
                             blackBarCrop:crop === 'locked',streamUrl:'https://example.invalid/private-token'}
                     }));
                 }
@@ -613,8 +618,36 @@ async function assertInsetFocus(control, accent) {
         await startVideo(1, defaultValues, defaultKey);
         assert.deepEqual(await page.evaluate(() => window.globalPresetUpdates), [''],
             'An invalid Global preset falls back to Default after a reload');
+        const recoveryToggle = tools.getByRole('switch', {name:'Automatic playback recovery'});
+        const reloadVideo = tools.getByRole('button', {name:'Reload video'});
+        assert.equal(await recoveryToggle.getAttribute('aria-checked'), 'true');
+        assert.equal(await reloadVideo.isVisible(), false);
+        await recoveryToggle.click();
+        assert.equal(await recoveryToggle.getAttribute('aria-checked'), 'false');
+        assert.deepEqual(await page.evaluate(() => window.recoveryCalls), ['recovery-on','recovery-off']);
+        await page.reload();
+        await toolsButton.waitFor();
+        await startVideo(1, defaultValues, defaultKey);
+        assert.equal(await recoveryToggle.getAttribute('aria-checked'), 'false');
+        assert.deepEqual(await page.evaluate(() => window.recoveryCalls), ['recovery-off']);
+        await recoveryToggle.click();
+        assert.equal(await recoveryToggle.getAttribute('aria-checked'), 'true');
+        await page.evaluate(() => { window.fixtureRecovery = {state:'recovering', attempts:1, action:'resync'}; });
+        await tools.getByText('Trying to resume playback…').waitFor();
+        assert.equal(await reloadVideo.isVisible(), false);
+        await page.evaluate(() => { window.fixtureRecovery = {state:'failed', attempts:2, action:'short-seek', position:91.25}; });
+        await reloadVideo.waitFor();
+        await tools.getByRole('button',{name:'Copy playback report'}).click();
+        await page.waitForFunction(() => window.copiedReport?.includes('Automatic recovery attempts: 2') &&
+            window.copiedReport.includes('Last recovery action: Short seek'));
+        const current = new URL(page.url());
+        assert.equal(current.hash.includes('position='), false, 'Recovery never reloads or changes the route automatically');
+        await reloadVideo.click();
+        await page.waitForURL(url => url.hash === current.hash + '?position=91', {waitUntil:'load'});
+        await toolsButton.waitFor();
+        assert.deepEqual(await page.evaluate(() => window.recoveryCalls), ['recovery-on']);
         assert.deepEqual(errors, []);
-        console.log('PASS: updater, playback tools, native click, automatic Global and Default fallback, manual presets, themes and report copy.');
+        console.log('PASS: Playback Tools, Global fallback, presets, themes, recovery settings and manual reload.');
     } finally {
         await browser.close();
     }

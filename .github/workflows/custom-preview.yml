@@ -44,6 +44,8 @@ jobs:
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           node --test tests/ezra-core.test.cjs tests/episode-artwork.test.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          python tests/playback_recovery.py --dll libmpv-2.dll
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           python tests/black_bar_detection.py --dll libmpv-2.dll --ffmpeg bin/ffmpeg.exe
       - name: Install hosted Library compatibility test tools
         run: npm install --prefix .ci-tools --no-save --ignore-scripts --no-audit --no-fund playwright@1.62.1
@@ -91,8 +93,8 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - Playback Tools applies your saved Global preset once each video is ready.
-          - Videos start on Default if Global has not been saved or has been cleared. Anime and Live Action presets remain available through Apply preset.
+          - Automatic recovery tries to resume stalled playback in place when playable data is available.
+          - Playback Tools includes an Automatic playback recovery toggle, a Reload video option if recovery fails, and recovery details in the playback report.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

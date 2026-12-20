@@ -6,6 +6,7 @@
     const updateCommand = 'expanded-updates';
     const playerCommand = 'ezra-playback';
     const channelKey = 'stremio-expanded-update-channel';
+    const recoveryKey = 'stremio-expanded-playback-recovery';
     const globalPresetKey = 'stremio-expanded-playback-default-v1';
     const animePresetKey = 'stremio-expanded-playback-anime-v1';
     const liveActionPresetKey = 'stremio-expanded-playback-live-action-v1';
@@ -72,6 +73,10 @@
         } catch (error) {
             console.error('Could not send the Global playback preset to the desktop player.', error);
         }
+    }
+
+    function syncPlaybackRecovery() {
+        send(playerCommand, preference(recoveryKey) === 'off' ? 'recovery-off' : 'recovery-on');
     }
 
     function updateRequest(action, details) {
@@ -178,6 +183,7 @@
             'Video output: ' + (report.output ?? 'Unavailable'),
             'Dropped frames (renderer / decoder): ' + number(report.renderDropped) + ' / ' + number(report.decoderDropped),
             'Waiting for buffer: ' + yesNo(report.buffering),
+            'Seeking or resyncing: ' + yesNo(report.seeking),
             'Buffer fill: ' + (Number.isFinite(report.bufferPercent) ? report.bufferPercent + '%' : 'Unavailable'),
             'Buffered video: ' + (Number.isFinite(report.bufferSeconds) ? report.bufferSeconds.toFixed(2) + ' s' : 'Unavailable'),
             'Video filters active: ' + yesNo(report.videoFilters),
@@ -186,6 +192,8 @@
             'Enhancement: ' + (Number.isFinite(report.sharpening) ? report.sharpening + '%' : 'Unavailable'),
             'Ambient blur: ' + yesNo(report.borderBlur),
             'Black-bar crop: ' + yesNo(report.blackBarCrop),
+            'Automatic recovery attempts: ' + number(report.recovery?.attempts),
+            'Last recovery action: ' + ({resync:'Resync', 'short-seek':'Short seek', 'audio-reset':'Audio reset'}[report.recovery?.action] ?? 'None'),
         ].join('\n');
     }
 
@@ -290,6 +298,38 @@
             }
             renderMessage();
         });
+        const automaticRecovery = button('', () => {
+            const enable = automaticRecovery.getAttribute('aria-checked') !== 'true';
+            try {
+                localStorage.setItem(recoveryKey, enable ? 'on' : 'off');
+                syncPlaybackRecovery();
+                showRecoveryPreference();
+                feedback = '';
+            } catch {
+                feedback = 'Could not change automatic recovery.';
+            }
+            renderMessage();
+        });
+        automaticRecovery.setAttribute('role', 'switch');
+        automaticRecovery.setAttribute('aria-label', 'Automatic playback recovery');
+        function showRecoveryPreference() {
+            const enabled = preference(recoveryKey) !== 'off';
+            automaticRecovery.setAttribute('aria-checked', String(enabled));
+            automaticRecovery.textContent = enabled ? 'On' : 'Off';
+        }
+        showRecoveryPreference();
+        popup.showRecoveryPreference = showRecoveryPreference;
+        const reloadVideo = button('Reload video', () => {
+            const [path, query] = location.hash.split('?');
+            const position = videoStatus?.recovery?.position;
+            if (reloadVideo.hidden || !playerLoad?.ready || playerLoad.path !== path || popup.playerPath !== path ||
+                !Number.isFinite(position) || position < 0) return;
+            const params = new URLSearchParams(query);
+            params.set('position', String(Math.floor(position)));
+            history.replaceState(history.state, '', path + '?' + params);
+            location.reload();
+        });
+        reloadVideo.hidden = true;
         const scope = element('select');
         scope.id = 'expanded-playback-preset-scope';
         scope.append(new Option('Default', 'default'), new Option('Anime', animePresetKey),
@@ -356,6 +396,7 @@
             sharpenFrame = undefined;
             scope.value = startupScope();
             feedback = '';
+            reloadVideo.hidden = true;
             showSavedPreset();
             renderMessage();
             refresh();
@@ -387,7 +428,12 @@
                 const shaderValue = String(status.shader);
                 if (shader.value !== shaderValue) shader.value = shaderValue;
             }
-            playerMessage = status.error || (status.ready ? status.cropMessage || '' : 'Play a video to use these tools.');
+            const recoveryState = status.recovery?.state;
+            reloadVideo.hidden = !status.ready || !playerLoad?.ready || recoveryState !== 'failed' ||
+                playerLoad.path !== popup.playerPath || !Number.isFinite(status.recovery.position);
+            const recoveryMessage = recoveryState === 'recovering' ? 'Trying to resume playback…'
+                : recoveryState === 'failed' ? 'Playback is still stalled. You can reload this video.' : '';
+            playerMessage = status.error || (status.ready ? recoveryMessage || status.cropMessage || '' : 'Play a video to use these tools.');
             renderMessage();
             report = status.report;
         };
@@ -413,6 +459,7 @@
             field(element('span', 'Black bars'), crop),
             field(shaderLabel, selectWrap),
             field(sharpeningLabel, sharpeningControl),
+            field(element('span', 'Automatic playback recovery'), automaticRecovery),
             field(presetLabel, presetControls)
         );
         const messages = element('div');
@@ -422,7 +469,7 @@
         footer.className = 'expanded-playback-footer';
         const done = button('Done', () => popup.close());
         done.className = 'expanded-playback-done';
-        footer.append(copy, done);
+        footer.append(copy, reloadVideo, done);
         const content = element('div');
         content.className = 'expanded-playback-content';
         content.append(fields, messages);
@@ -746,8 +793,13 @@
     }, true);
     // Queue the stored preference before the hosted player can request its first load.
     syncGlobalPreset();
+    syncPlaybackRecovery();
     window.addEventListener('storage', event => {
         if (event.key === globalPresetKey || event.key === null) syncGlobalPreset();
+        if (event.key === recoveryKey || event.key === null) {
+            syncPlaybackRecovery();
+            playbackDialog?.showRecoveryPreference();
+        }
     });
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once: true});
     else start();

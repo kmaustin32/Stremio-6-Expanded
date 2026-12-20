@@ -4,6 +4,11 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.3.5 Beta 1
+
+- **Automatic playback recovery** tries to resume a stalled video in place when playback stops advancing for five seconds and there is enough playable data ahead. Normal buffering, intentional pauses, and active seeks are left alone.
+- Turn recovery off in **Playback Tools** if needed. If it cannot resume playback, **Reload video** offers to reopen the source near the stalled position. The playback report includes recovery attempts and the last recovery action.
+
 ## What's new in 5.3.4
 
 - Playback Tools applies your saved **Global** preset once the video is ready. If you haven't saved Global, playback starts on **Default**. Changes to Global take effect on the next video unless you choose **Apply preset** for the current video.

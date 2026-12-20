@@ -11,6 +11,7 @@ pub const SET_GLOBAL_PRESET: &str = "set-global-preset-";
 
 const PRESETS: &str = include_str!("ezra_assets/presets.json");
 const DETECTOR: &str = "fork_bar_detection.lua";
+const RECOVERY: &str = "expanded_playback_recovery.lua";
 const SHARPENER: &str = "ExpandedSharpness.glsl";
 const SHARPNESS_PARAM: &str = "ExpandedSharpness/amount";
 const MAX_SHARPENING: u8 = 150;
@@ -109,6 +110,17 @@ impl Playback {
         )?;
         mpv.command("load-script", &[&script.to_string_lossy()])
             .context("Could not load black-bar detector")?;
+        let recovery = directory.join(RECOVERY);
+        if let Err(error) = (|| -> Result<()> {
+            write_asset(
+                &recovery,
+                include_bytes!("ezra_assets/playback_recovery.lua"),
+            )?;
+            mpv.command("load-script", &[&recovery.to_string_lossy()])?;
+            Ok(())
+        })() {
+            eprintln!("Could not load automatic playback recovery: {error:#}");
+        }
 
         let state = fs::read_to_string(directory.join("border-blur.txt")).ok();
         if let Some(mode @ ("blur" | "color")) = state.as_deref() {
@@ -210,6 +222,11 @@ impl Playback {
     }
 
     pub fn status(&self, mpv: &Mpv) -> Value {
+        let recovery = mpv
+            .get_property::<String>("user-data/stremio-playback-recovery")
+            .ok()
+            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
+            .unwrap_or_default();
         let detector = mpv
             .get_property::<String>("user-data/stremio-bar-detection")
             .ok()
@@ -281,6 +298,8 @@ impl Playback {
                 "buffering": mpv.get_property::<bool>("paused-for-cache").ok(),
                 "bufferPercent": mpv.get_property::<i64>("cache-buffering-state").ok(),
                 "bufferSeconds": mpv.get_property::<f64>("demuxer-cache-duration").ok(),
+                "seeking": mpv.get_property::<bool>("seeking").ok(),
+                "recovery": &recovery,
                 "videoFilters": filter.is_some(),
             "gpuScaling": filter.as_deref().is_some_and(|value| value.contains("d3d11vpp") &&
                 value.contains("scaling-mode=nvidia")),
@@ -294,7 +313,7 @@ impl Playback {
         });
         json!({"ready": ready, "blur": blur, "shader": shader, "crop": crop,
             "cropMessage": detector["message"], "sharpeningAvailable": sharpening_available,
-            "sharpening": sharpening, "report": report})
+            "sharpening": sharpening, "recovery": recovery, "report": report})
     }
 
     pub fn set_global_preset(&mut self, selection: &str) -> Result<()> {
@@ -394,6 +413,13 @@ impl Playback {
     }
 
     pub fn handle(&self, mpv: &Mpv, action: &str) -> Result<()> {
+        if matches!(action, "recovery-on" | "recovery-off") {
+            mpv.set_property(
+                "user-data/stremio-playback-recovery-enabled",
+                action == "recovery-on",
+            )?;
+            return Ok(());
+        }
         if mpv.get_property::<i64>("video-params/w").unwrap_or(0) <= 0 {
             return Ok(());
         }

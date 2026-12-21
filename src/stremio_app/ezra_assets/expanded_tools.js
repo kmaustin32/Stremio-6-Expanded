@@ -176,12 +176,30 @@
     function reportText(report) {
         const number = value => Number.isFinite(value) ? value : 'Unavailable';
         const yesNo = value => typeof value === 'boolean' ? value ? 'Yes' : 'No' : 'Unavailable';
+        const seconds = value => Number.isFinite(value) ? value.toFixed(3) + ' s' : 'Unavailable';
+        const action = key => ({resync:'Resync', 'short-seek':'Short seek', 'audio-reset':'Audio reset'}[key]);
+        const audio = sample => [
+            'Audio track / codec / output: ' + number(sample.audioId) + ' / ' +
+                (sample.audio || 'Unavailable') + ' / ' + (sample.ao || 'Unavailable'),
+            'Sample rate (Hz) / channels: ' + number(sample.sampleRate) + ' / ' + number(sample.channels),
+            'Audio timestamp / A/V sync: ' + seconds(sample.audioPts) + ' / ' + seconds(sample.avsync),
+        ];
+        const details = report.details || {};
+        const incident = report.recovery?.incident;
+        const cache = incident?.cache || {};
         return [
             'Stremio 6 Expanded ' + versionLabel(report.version),
             'Video: ' + report.resolution + ' / ' + (report.codec ?? 'Unknown codec') + ' / ' + number(report.fps) + ' fps',
             'Hardware decoder: ' + (report.hardwareDecoder ?? 'Inactive or unavailable'),
             'Video output: ' + (report.output ?? 'Unavailable'),
             'Dropped frames (renderer / decoder): ' + number(report.renderDropped) + ' / ' + number(report.decoderDropped),
+            'Display Hz / mistimed frames / delayed frames: ' + number(details.displayFps) + ' / ' +
+                number(details.mistimed) + ' / ' + number(details.delayed),
+            'Position / duration: ' + seconds(details.position) + ' / ' + seconds(details.duration),
+            'Speed / paused / seekable: ' + number(details.speed) + ' / ' + yesNo(details.paused) + ' / ' + yesNo(details.seekable),
+            ...audio(details),
+            'Audio delay / volume (%) / muted: ' + seconds(details.audioDelay) + ' / ' + number(details.volume) + ' / ' + yesNo(details.muted),
+            'Cache input (bytes/s): ' + number(details.cacheSpeed),
             'Waiting for buffer: ' + yesNo(report.buffering),
             'Seeking or resyncing: ' + yesNo(report.seeking),
             'Buffer fill: ' + (Number.isFinite(report.bufferPercent) ? report.bufferPercent + '%' : 'Unavailable'),
@@ -192,8 +210,26 @@
             'Enhancement: ' + (Number.isFinite(report.sharpening) ? report.sharpening + '%' : 'Unavailable'),
             'Ambient blur: ' + yesNo(report.borderBlur),
             'Black-bar crop: ' + yesNo(report.blackBarCrop),
+            'Recovery state: ' + (report.recovery?.state || 'Unavailable'),
             'Automatic recovery attempts: ' + number(report.recovery?.attempts),
-            'Last recovery action: ' + ({resync:'Resync', 'short-seek':'Short seek', 'audio-reset':'Audio reset'}[report.recovery?.action] ?? 'None'),
+            'Last recovery action: ' + (action(report.recovery?.action) ?? 'None'),
+            ...(incident ? [
+                '',
+                'Most recent stall in this app session (may be from a previous video)',
+                'Detected (UTC): ' + incident.utc,
+                'Outcome: ' + incident.outcome + ' after ' + seconds(incident.elapsed),
+                'Position / duration: ' + seconds(incident.position) + ' / ' + seconds(incident.duration),
+                'Codec / decoder / output: ' + (incident.video || 'Unavailable') + ' / ' +
+                    (incident.decoder || 'Unavailable') + ' / ' + (incident.output || 'Unavailable'),
+                'Dropped frames (renderer / decoder): ' + number(incident.dropped) + ' / ' + number(incident.decoderDropped),
+                ...audio(incident),
+                'Seekable / underrun: ' + yesNo(incident.seekable) + ' / ' + yesNo(cache.underrun),
+                'Buffer fill (%) / duration: ' + number(cache.fill) + ' / ' + seconds(cache.seconds),
+                'Continuous cache ahead / gap to next range: ' + seconds(cache.ahead) + ' / ' + seconds(cache.gap),
+                'Forward bytes / input bytes per second: ' + number(cache.bytes) + ' / ' + number(cache.rate),
+                ...(Array.isArray(incident.steps) ? incident.steps.map(step =>
+                    '+' + number(step.seconds) + ' s  ' + (action(step.detail) || step.detail)) : []),
+            ] : []),
         ].join('\n');
     }
 

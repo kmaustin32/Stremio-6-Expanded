@@ -66,7 +66,19 @@ def run(mpv, directory, assets):
         result = json.loads(property('user-data/stremio-recovery-test'))
         assert result == 'pass', result
         print('PASS: exact and short seeks, audio fallback, cooldown, failure and cancellation.', flush=True)
-        command('load-script', detector)
+        # Hold only the recovery script's view of the clock. Keep real mpv events,
+        # asynchronous commands, reloads and user-data serialization in this test.
+        instrumented = directory / 'expanded_recovery_test.lua'
+        instrumented.write_text("""
+local original_number = mp.get_property_number
+mp.get_property_number = function(name, fallback)
+    if name == 'time-pos' and mp.get_property_native('user-data/test-hold-clock', false) then
+        return 4.25
+    end
+    return original_number(name, fallback)
+end
+""" + detector.read_text(encoding='utf-8'), encoding='utf-8')
+        command('load-script', instrumented)
         wait_for(lambda: recovery_state().get('state') == 'watching', 'Recovery script registered')
 
         frame = b'FRAME\n' + bytes([64] * (32 * 32) + [128] * (32 * 32 // 2))
@@ -113,6 +125,21 @@ def run(mpv, directory, assets):
         assert recovery_state()['attempts'] == 0
         command('no-osd', 'seek', '4.25', 'absolute+exact')
         wait_for(lambda: 4.2 <= position() <= 4.4, 'Bundled player supports exact in-place seeking')
+        command('set', 'pause', 'no')
+        wait_for(lambda: position() > 7, 'Progress before simulated stall')
+        assert mpv.mpv_set_property(player, b'user-data/test-hold-clock', 3, c.byref(c.c_int(1))) >= 0
+        wait_for(lambda: recovery_state().get('state') == 'recovering', 'Stall triggered a real seek')
+        assert recovery_state()['incident']['position'] == 4.25
+        assert mpv.mpv_set_property(player, b'user-data/test-hold-clock', 3, c.byref(c.c_int(0))) >= 0
+        wait_for(lambda: recovery_state().get('state') == 'recovered', 'Playback advanced after resync')
+        incident = recovery_state()['incident']
+        assert incident['outcome'] == 'recovered' and incident['steps'][0]['detail'] == 'resync'
+        assert 'video.y4m' not in json.dumps(incident)
+        command('loadfile', local_file)
+        wait_for(lambda: recovery_state().get('attempts') == 0 and .2 < position() < 3, 'Reload with fresh counters')
+        assert recovery_state()['incident'] == incident
+        print('PASS: native seek and retained stall details across a real file reload.')
+        command('set', 'pause', 'yes')
         assert mpv.mpv_set_property(player, b'user-data/stremio-playback-recovery-enabled', 3, c.byref(c.c_int(0))) >= 0
         wait_for(lambda: recovery_state().get('state') == 'off', 'Recovery disabled while paused')
         print('PASS: network buffering resumes on its own, pause stays paused, exact seek keeps the file loaded, toggle works.')

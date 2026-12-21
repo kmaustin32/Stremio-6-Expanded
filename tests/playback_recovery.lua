@@ -85,6 +85,95 @@ local function run()
     p.advance(1)
     assert(p.status().state == 'recovered')
 
+    p = new_player()
+    p.play()
+    p.data['demuxer-cache-duration'] = 125.13
+    p.data['demuxer-cache-state'] = {['seekable-ranges'] = {{start = 12, ['end'] = 137}}}
+    p.data['audio-codec-name'] = 'aac'
+    p.data['audio-params/samplerate'] = 48000
+    p.data['audio-device'] = 'private device'
+    p.data['video-format'] = 'https://example.invalid/private'
+    p.advance(5)
+    assert(#p.commands == 1 and p.commands[1].args[3] == 11, 'Large gap retries the same timestamp')
+    p.advance(4)
+    local incident = p.status().incident
+    assert(p.status().state == 'failed' and p.notice() and #p.commands == 1, 'Unsafe forward seek offers reload')
+    assert(incident.position == 11 and incident.cache.gap == 1 and incident.cache.seconds == 125.13)
+    assert(incident.audio == 'aac' and incident.sampleRate == 48000 and not incident.video)
+    assert(incident.outcome == 'failed' and incident.steps[2].detail == 'resync')
+    local encoded = require('mp.utils').format_json(incident)
+    assert(not encoded:find('example.invalid', 1, true) and not encoded:find('private', 1, true))
+    p.events['end-file']()
+    p.play()
+    assert(p.status().attempts == 0 and p.status().position == nil and p.status().state == 'watching')
+    assert(p.status().incident == incident and incident.outcome == 'failed', 'Reload preserves the diagnostic only')
+
+    p = new_player()
+    p.play()
+    p.data['demuxer-cache-state'] = {['seekable-ranges'] = {{start = 11.1, ['end'] = 80}}}
+    p.advance(5)
+    assert(#p.commands == 1 and p.commands[1].args[3] == 11.25, 'Small gap skips only to a covered point')
+    p.data['time-pos'] = 12
+    p.advance(1)
+    assert(p.status().incident.outcome == 'recovered')
+    p.events['end-file']()
+    assert(p.status().incident.outcome == 'recovered')
+
+    p = new_player()
+    p.play()
+    p.advance(5)
+    p.events.seek()
+    p.data['paused-for-cache'] = true
+    p.data['time-pos'] = nil
+    p.advance(7)
+    assert(p.status().state == 'recovering' and #p.commands == 1 and not p.commands[1].cancelled)
+    p.data['paused-for-cache'] = false
+    p.data['time-pos'] = 11
+    p.advance(3)
+    assert(#p.commands == 2 and p.commands[2].args[3] == 11.25, 'Brief buffering resumes retry without cooldown')
+    p.data['time-pos'] = 12
+    p.advance(1)
+    assert(p.status().state == 'recovered' and p.status().incident.steps[3].detail == 'Buffer wait ended')
+
+    p = new_player()
+    p.play()
+    p.advance(5)
+    p.data['paused-for-cache'] = true
+    p.advance(20)
+    assert(p.status().state == 'failed' and p.status().position == 11 and #p.commands == 1 and p.notice())
+    p.data['paused-for-cache'] = false
+    p.data['time-pos'] = 14
+    p.advance(1)
+    assert(p.status().state == 'watching', 'Drop reload prompt once normal playback resumes')
+
+    p = new_player()
+    p.play()
+    p.advance(5)
+    p.data['paused-for-cache'] = true
+    p.advance(2)
+    p.events['end-file']()
+    p.play()
+    assert(p.status().incident.outcome == 'interrupted' and p.status().attempts == 0)
+    p.data['paused-for-cache'] = false
+    p.data['time-pos'] = 15
+    p.advance(1)
+    p.data['time-pos'] = 16
+    p.advance(6)
+    p.commands[2].callback(false)
+    assert(p.status().incident.position == 16 and p.status().incident.steps[2].detail == 'Command rejected by player')
+    p.observers.pause('pause', true)
+    assert(p.status().incident.outcome == 'cancelled')
+
+    for _, reason in ipairs({'seeking', 'paused-for-cache'}) do
+        p = new_player()
+        p.play()
+        p.data[reason] = true
+        p.advance(8)
+        assert(#p.commands == 0 and not p.notice() and p.status().incident.outcome == 'skipped')
+        p.events['end-file']()
+        assert(p.status().incident.steps[1].detail:find('Player'))
+    end
+
     for _, sample in ipairs({
         {'pause', true}, {'paused-for-cache', true}, {'seeking', true}, {'seekable', false},
         {'idle-active', true}, {'duration', 14}, {'current-tracks/video/image', true}, {'eof-reached', true},

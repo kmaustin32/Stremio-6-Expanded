@@ -157,6 +157,7 @@ async function assertInsetFocus(control, accent) {
                             crop === 'detecting' ? 'Detecting black bars. Keep the video playing.' : '',
                         report:{version:window.fixtureExpandedVersion,resolution:'1920 x 1080',codec:'h264',hardwareDecoder:'d3d11va',
                             output:'gpu-next',fps:24,renderDropped:2,decoderDropped:0,buffering:true,bufferPercent:33,
+                            details:{audio:'aac',ao:'wasapi',audioId:2,audioPts:80.25,avsync:-0.012,channels:2,sampleRate:48000},
                             bufferSeconds:2.4,recovery:window.fixtureRecovery,videoFilters:false,upscaling:shader ? 'FSR' : 'Off',borderBlur:blur,sharpening,
                             blackBarCrop:crop === 'locked',streamUrl:'https://example.invalid/private-token'}
                     }));
@@ -308,6 +309,9 @@ async function assertInsetFocus(control, accent) {
         const report = await page.evaluate(() => window.copiedReport);
         assert.match(report, /d3d11va/);
         assert.match(report, /Dropped frames \(renderer \/ decoder\): 2 \/ 0/);
+        assert.match(report, /Audio track \/ codec \/ output: 2 \/ aac \/ wasapi/);
+        assert.match(report, /80\.250 s \/ -0\.012 s/);
+        assert.doesNotMatch(report, /Most recent stall/);
         assert.match(report, /Upscaling: FSR/);
         assert.match(report, /Enhancement: 120%/);
         assert.match(report, /Black-bar crop: Yes/);
@@ -646,6 +650,27 @@ async function assertInsetFocus(control, accent) {
         await page.waitForURL(url => url.hash === current.hash + '?position=91', {waitUntil:'load'});
         await toolsButton.waitFor();
         assert.deepEqual(await page.evaluate(() => window.recoveryCalls), ['recovery-on']);
+        // The native mpv client outlives the WebView. Return its retained incident
+        // alongside the reset current-file counters after a reload.
+        await page.evaluate(() => {
+            window.fixtureRecovery = {state:'watching', attempts:0, incident:{
+                position:91.25, utc:'2026-12-21T14:00:00Z', outcome:'failed', elapsed:13,
+                audio:'opus', ao:'wasapi', audioId:1, cache:{gap:1, seconds:125.13},
+                steps:[{seconds:5,detail:'resync'}, {seconds:13,detail:'Playback did not advance'}],
+                path:'https://example.invalid/private-token'
+            }};
+        });
+        await startVideo(1, defaultValues, defaultKey);
+        assert.equal(await reloadVideo.isVisible(), false);
+        await tools.getByRole('button',{name:'Copy playback report'}).click();
+        await page.waitForFunction(() => window.copiedReport?.includes('Most recent stall'));
+        const saved = await page.evaluate(() => window.copiedReport);
+        assert.match(saved, /Automatic recovery attempts: 0/);
+        assert.match(saved, /91\.250 s/);
+        assert.match(saved, /125\.130 s/);
+        assert.match(saved, /\+5 s  Resync/);
+        assert.match(saved, /\+13 s  Playback did not advance/);
+        assert.doesNotMatch(saved, /example\.invalid|private-token/);
         assert.deepEqual(errors, []);
         console.log('PASS: Playback Tools, Global fallback, presets, themes, recovery settings and manual reload.');
     } finally {

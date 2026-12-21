@@ -286,6 +286,27 @@ impl Playback {
             .ok()
             .filter(|value| !value.is_empty());
         let report = ready.then(|| {
+            let details = json!({
+                "position": mpv.get_property::<f64>("time-pos").ok(),
+                "duration": mpv.get_property::<f64>("duration").ok(),
+                "speed": mpv.get_property::<f64>("speed").ok(),
+                "paused": mpv.get_property::<bool>("pause").ok(),
+                "seekable": mpv.get_property::<bool>("seekable").ok(),
+                "audio": label("audio-codec-name"),
+                "ao": label("current-ao"),
+                "audioId": mpv.get_property::<i64>("current-tracks/audio/id").ok(),
+                "sampleRate": mpv.get_property::<i64>("audio-params/samplerate").ok(),
+                "channels": mpv.get_property::<i64>("audio-params/channel-count").ok(),
+                "audioPts": mpv.get_property::<f64>("audio-pts").ok(),
+                "avsync": mpv.get_property::<f64>("avsync").ok(),
+                "audioDelay": mpv.get_property::<f64>("audio-delay").ok(),
+                "muted": mpv.get_property::<bool>("mute").ok(),
+                "volume": mpv.get_property::<f64>("volume").ok(),
+                "cacheSpeed": mpv.get_property::<i64>("cache-speed").ok(),
+                "displayFps": mpv.get_property::<f64>("display-fps").ok(),
+                "mistimed": mpv.get_property::<i64>("mistimed-frame-count").ok(),
+                "delayed": mpv.get_property::<i64>("vo-delayed-frame-count").ok(),
+            });
             json!({
                 "version": env!("CARGO_PKG_VERSION"),
                 "resolution": format!("{width} x {height}"),
@@ -299,6 +320,7 @@ impl Playback {
                 "bufferPercent": mpv.get_property::<i64>("cache-buffering-state").ok(),
                 "bufferSeconds": mpv.get_property::<f64>("demuxer-cache-duration").ok(),
                 "seeking": mpv.get_property::<bool>("seeking").ok(),
+                "details": details,
                 "recovery": &recovery,
                 "videoFilters": filter.is_some(),
             "gpuScaling": filter.as_deref().is_some_and(|value| value.contains("d3d11vpp") &&

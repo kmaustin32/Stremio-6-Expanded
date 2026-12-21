@@ -4,10 +4,11 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
-## What's new in 5.3.5 Beta 1
+## What's new in 5.3.5 Beta 2
 
-- **Automatic playback recovery** tries to resume a stalled video in place when playback stops advancing for five seconds and there is enough playable data ahead. Normal buffering, intentional pauses, and active seeks are left alone.
-- Turn recovery off in **Playback Tools** if needed. If it cannot resume playback, **Reload video** offers to reopen the source near the stalled position. The playback report includes recovery attempts and the last recovery action.
+- **Automatic playback recovery** checks for a stall after five seconds without progress. If there’s a gap in the buffer, it can retry the current position or step forward by up to a quarter second to a playable point. It waits up to 12 seconds for buffering caused by a recovery seek. Regular buffering, pauses and manual seeks stay under the player’s control.
+- **Playback Tools** offers **Reload video** near the stalled position when recovery runs out of safe options. You can turn automatic recovery off here.
+- **After a freeze**, press **Alt+X → Copy playback report**. You can reload the video first. The report separates live playback from the most recent detected stall, including the time, buffer coverage, audio and video timing, recovery steps and outcome. The app keeps one incident in memory until another replaces it or you fully exit.
 
 ## What's new in 5.3.4
 
@@ -118,7 +119,7 @@ Go to **Settings → Help and about** to see the installed Expanded version and 
 
 ## Playback
 
-Open **Playback Tools** above the seek bar for ambient border blur, black-bar detection and restore, upscaling, and sharpening. The translucent panel follows the selected Stremio theme. Select **Copy playback report** to copy decoder, dropped-frame, buffer, and processing information. The report omits titles, filenames, stream URLs, and account details.
+Open **Playback Tools** above the seek bar for ambient border blur, black-bar detection and restore, upscaling, and sharpening. The translucent panel follows the selected Stremio theme. **Copy playback report** includes the audio codec, output backend, sample rate, A/V sync, decoder, frame timing, buffer and video processing details available from mpv. It omits titles, filenames, stream URLs, device names and account details.
 
 To set up your usual playback settings, select **Global** under **Playback preset** and choose **Save current preset**. Each video starts with Global if you've saved it. Choose **Clear preset** with Global selected to use Default on future videos. **Anime** and **Live Action** are available through **Apply preset** for the current video.
 

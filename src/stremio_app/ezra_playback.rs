@@ -554,7 +554,7 @@ mod tests {
                 {
                     break;
                 }
-                assert!(Instant::now() < deadline, "did not reach {target}");
+                assert!(Instant::now() < deadline, "did not reach {}", target);
                 std::thread::sleep(Duration::from_millis(20));
             }
         };

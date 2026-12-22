@@ -4,10 +4,10 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
-## What's new in 5.3.5 Beta 2
+## What's new in 5.3.5
 
 - **Automatic playback recovery** checks for a stall after five seconds without progress. If there’s a gap in the buffer, it can retry the current position or step forward by up to a quarter second to a playable point. It waits up to 12 seconds for buffering caused by a recovery seek. Regular buffering, pauses and manual seeks stay under the player’s control.
-- **Playback Tools** offers **Reload video** near the stalled position when recovery runs out of safe options. You can turn automatic recovery off here.
+- **Playback Tools** offers **Reload video** when recovery runs out of safe options. Once the same source is ready, the player seeks to the stalled position if the source supports seeking. You can turn automatic recovery off here.
 - **After a freeze**, press **Alt+X → Copy playback report**. You can reload the video first. The report separates live playback from the most recent detected stall, including the time, buffer coverage, audio and video timing, recovery steps and outcome. The app keeps one incident in memory until another replaces it or you fully exit.
 
 ## What's new in 5.3.4

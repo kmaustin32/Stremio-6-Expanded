@@ -94,7 +94,8 @@ jobs:
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
           - Automatic recovery handles gaps in cached video and follows through when a recovery seek needs to buffer.
-          - Press **Alt+X** for **Reload video** if recovery fails. **Copy playback report** includes audio, video and buffer diagnostics plus the most recent detected stall, even after a video reload. Fully exiting the app clears the incident.
+          - Press **Alt+X** for **Reload video** if recovery fails. Seekable videos resume at the stalled position after reloading.
+          - **Copy playback report** includes audio, video and buffer diagnostics plus the most recent detected stall, even after a video reload. Fully exiting the app clears the incident.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

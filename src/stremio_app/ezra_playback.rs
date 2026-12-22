@@ -16,6 +16,18 @@ const SHARPENER: &str = "ExpandedSharpness.glsl";
 const SHARPNESS_PARAM: &str = "ExpandedSharpness/amount";
 const MAX_SHARPENING: u8 = 150;
 
+pub fn resume_reloaded_video(mpv: &Mpv, position_ms: u64) -> Result<()> {
+    let position = position_ms as f64 / 1000.0;
+    if mpv.get_property::<bool>("seekable").unwrap_or(false)
+        && mpv
+            .get_property::<f64>("duration")
+            .is_ok_and(|duration| position < duration)
+    {
+        mpv.command("seek", &[&position.to_string(), "absolute+exact"])?;
+    }
+    Ok(())
+}
+
 macro_rules! shaders {
     ($($name:literal),+ $(,)?) => {
         &[$(($name, include_bytes!(concat!("ezra_assets/shaders/", $name)).as_slice())),+]
@@ -511,6 +523,58 @@ impl Playback {
 mod tests {
     use super::*;
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn a_reloaded_file_seeks_from_saved_progress_to_the_stall() {
+        let file = std::env::temp_dir().join(format!("{}.y4m", uuid::Uuid::new_v4()));
+        let mut video = b"YUV4MPEG2 W32 H32 F25:1 Ip A1:1 C420jpeg\n".to_vec();
+        for _ in 0..300 {
+            video.extend_from_slice(b"FRAME\n");
+            video.extend_from_slice(&[64; 32 * 32]);
+            video.extend_from_slice(&[128; 32 * 32 / 2]);
+        }
+        fs::write(&file, video).unwrap();
+        let mpv = Mpv::with_initializer(|initializer| {
+            initializer.set_property("config", "no")?;
+            initializer.set_property("load-scripts", "no")?;
+            initializer.set_property("vo", "null")?;
+            initializer.set_property("ao", "null")?;
+            initializer.set_property("pause", true)
+        })
+        .expect("test mpv");
+        let wait_for_position = |target: f64| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            loop {
+                if mpv
+                    .get_property::<f64>("time-pos")
+                    .is_ok_and(|position| (position - target).abs() < 0.08)
+                    && mpv
+                        .get_property::<bool>("seeking")
+                        .is_ok_and(|value| !value)
+                {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "did not reach {target}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        for saved_position in [0, 3] {
+            let start = format!("start=+{saved_position}");
+            mpv.command(
+                "loadfile",
+                &[&file.to_string_lossy(), "replace", "-1", &start],
+            )
+            .unwrap();
+            wait_for_position(f64::from(saved_position));
+            resume_reloaded_video(&mpv, 99_000).unwrap();
+            wait_for_position(f64::from(saved_position));
+            resume_reloaded_video(&mpv, 7_240).unwrap();
+            wait_for_position(7.24);
+            assert!(mpv.get_property::<bool>("pause").unwrap());
+        }
+        drop(mpv);
+        fs::remove_file(file).unwrap();
+    }
 
     #[test]
     fn global_applies_after_load_and_default_takes_over_when_cleared() {

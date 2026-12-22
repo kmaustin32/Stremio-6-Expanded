@@ -1108,15 +1108,43 @@ fn create_message_thread(
                     continue;
                 }
                 if action == "status" {
-                    let status = ezra_playback
+                    let mut status = ezra_playback
                         .as_ref()
                         .map(|playback| playback.status(&mpv))
                         .unwrap_or_else(
                             |_| serde_json::json!({"error": "Playback tools are unavailable."}),
                         );
+                    status["loadId"] = serde_json::json!(
+                        video_ready_state
+                            .lock()
+                            .expect("cannot lock video readiness state")
+                            .ready_sent_id
+                    );
                     let _ = rpc_response_sender.send(RPCResponse::response_message(Some(
                         serde_json::json!(["expanded-playback-status", status]),
                     )));
+                    continue;
+                }
+                if let Some(resume) = action.strip_prefix("resume-reload-") {
+                    let Some((load_id, position_ms)) = resume.split_once('-') else {
+                        continue;
+                    };
+                    let (Ok(load_id), Ok(position_ms)) = (load_id.parse(), position_ms.parse())
+                    else {
+                        continue;
+                    };
+                    if !video_ready_state
+                        .lock()
+                        .expect("cannot lock video readiness state")
+                        .is_ready(load_id)
+                    {
+                        continue;
+                    }
+                    if let Err(error) =
+                        crate::stremio_app::ezra_playback::resume_reloaded_video(&mpv, position_ms)
+                    {
+                        eprintln!("Could not resume the reloaded video: {error:#}");
+                    }
                     continue;
                 }
                 let selection = if let Some(preset) =

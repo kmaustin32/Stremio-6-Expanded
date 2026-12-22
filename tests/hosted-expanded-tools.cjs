@@ -84,6 +84,8 @@ async function assertInsetFocus(control, accent) {
             };
             let blur = false, shader = 0, crop = 'idle', sharpening = 0;
             let presetBaseline, globalPreset, currentLoad = 0, readyLoad = 0;
+            window.reloadSeeks = [];
+            window.fixturePosition = 0;
             window.nativePresetLoads = [];
             window.globalPresetUpdates = [];
             window.fixtureVideoReady = (ready, loadId = 1) => {
@@ -125,6 +127,13 @@ async function assertInsetFocus(control, accent) {
                         window.recoveryCalls.push(arg);
                         return;
                     }
+                    const resume = /^resume-reload-(\d+)-(\d+)$/.exec(arg);
+                    if (resume) {
+                        assertFixtureLoad(Number(resume[1]));
+                        window.fixturePosition = Number(resume[2]) / 1000;
+                        window.reloadSeeks.push(arg);
+                        return;
+                    }
                     if (arg.startsWith('set-global-preset-')) {
                         const value = arg.slice('set-global-preset-'.length);
                         const [shader, sharpening, blur] = value.split('-').map(Number);
@@ -152,7 +161,7 @@ async function assertInsetFocus(control, accent) {
                         blur = preset[4] === '1';
                     }
                     if (arg === 'status') queueMicrotask(() => send('expanded-playback-status',{
-                        ready:true,blur,shader,crop,sharpening,recovery:window.fixtureRecovery,sharpeningAvailable:!window.fixtureDisableSharpening,cropMessage:crop === 'locked' ?
+                        ready:true,loadId:window.fixtureStatusLoad ?? readyLoad,blur,shader,crop,sharpening,recovery:window.fixtureRecovery,sharpeningAvailable:!window.fixtureDisableSharpening,cropMessage:crop === 'locked' ?
                             'Black bars cropped. Ctrl+Shift+C restores the full frame.' :
                             crop === 'detecting' ? 'Detecting black bars. Keep the video playing.' : '',
                         report:{version:window.fixtureExpandedVersion,resolution:'1920 x 1080',codec:'h264',hardwareDecoder:'d3d11va',
@@ -163,6 +172,9 @@ async function assertInsetFocus(control, accent) {
                     }));
                 }
             };
+            function assertFixtureLoad(id) {
+                if (id !== currentLoad || id !== readyLoad) throw new Error('Seek for stale playback load');
+            }
             Object.defineProperty(navigator,'clipboard',{value:{writeText:async value => {
                 if (window.fixtureDenyClipboard) throw new Error('Clipboard denied by fixture');
                 window.copiedReport=value;
@@ -639,15 +651,23 @@ async function assertInsetFocus(control, accent) {
         await page.evaluate(() => { window.fixtureRecovery = {state:'recovering', attempts:1, action:'resync'}; });
         await tools.getByText('Trying to resume playback…').waitFor();
         assert.equal(await reloadVideo.isVisible(), false);
-        await page.evaluate(() => { window.fixtureRecovery = {state:'failed', attempts:2, action:'short-seek', position:91.25}; });
+        await page.evaluate(() => {
+            window.fixtureStatusLoad = 0;
+            window.fixtureRecovery = {state:'failed', attempts:2, action:'short-seek', position:91.25};
+        });
+        await tools.getByText('Playback is still stalled. You can reload this video.').waitFor();
+        assert.equal(await reloadVideo.isVisible(), false, 'A report from an older load cannot trigger a reload');
+        await page.evaluate(() => { delete window.fixtureStatusLoad; });
         await reloadVideo.waitFor();
         await tools.getByRole('button',{name:'Copy playback report'}).click();
         await page.waitForFunction(() => window.copiedReport?.includes('Automatic recovery attempts: 2') &&
             window.copiedReport.includes('Last recovery action: Short seek'));
         const current = new URL(page.url());
         assert.equal(current.hash.includes('position='), false, 'Recovery never reloads or changes the route automatically');
+        const reloaded = page.waitForEvent('load');
         await reloadVideo.click();
-        await page.waitForURL(url => url.hash === current.hash + '?position=91', {waitUntil:'load'});
+        await reloaded;
+        assert.equal(page.url(), current.href, 'The original source URL and query survive recovery');
         await toolsButton.waitFor();
         assert.deepEqual(await page.evaluate(() => window.recoveryCalls), ['recovery-on']);
         // The native mpv client outlives the WebView. Return its retained incident
@@ -660,7 +680,16 @@ async function assertInsetFocus(control, accent) {
                 path:'https://example.invalid/private-token'
             }};
         });
-        await startVideo(1, defaultValues, defaultKey);
+        await page.evaluate(() => {
+            window.fixturePosition = 37;
+            window.fixtureVideoReady(false, 1);
+            window.fixtureVideoReady(true, 1);
+            window.fixtureVideoReady(false, 2);
+        });
+        assert.equal(await page.evaluate(() => window.fixturePosition), 37, 'Resume waits for fresh video readiness');
+        await startVideo(2, defaultValues, defaultKey, {alreadyLoading:true});
+        await page.waitForFunction(() => window.fixturePosition === 91.25);
+        assert.deepEqual(await page.evaluate(() => window.reloadSeeks), ['resume-reload-2-91250']);
         assert.equal(await reloadVideo.isVisible(), false);
         await tools.getByRole('button',{name:'Copy playback report'}).click();
         await page.waitForFunction(() => window.copiedReport?.includes('Most recent stall'));
@@ -671,6 +700,25 @@ async function assertInsetFocus(control, accent) {
         assert.match(saved, /\+5 s  Resync/);
         assert.match(saved, /\+13 s  Playback did not advance/);
         assert.doesNotMatch(saved, /example\.invalid|private-token/);
+        await startVideo(3, defaultValues, defaultKey, {menuOpen:true});
+        assert.deepEqual(await page.evaluate(() => window.reloadSeeks), ['resume-reload-2-91250'],
+            'Resume applies only once across subsequent source loads');
+        await page.reload();
+        await toolsButton.waitFor();
+        await startVideo(4, defaultValues, defaultKey);
+        assert.deepEqual(await page.evaluate(() => window.reloadSeeks), [],
+            'An ordinary refresh cannot reuse a consumed bookmark');
+        await page.evaluate(() => {
+            window.fixtureRecovery = {state:'failed', attempts:2, position:106};
+        });
+        await reloadVideo.waitFor();
+        const secondReload = page.waitForEvent('load');
+        await reloadVideo.click();
+        await secondReload;
+        await navigatePlayer(titlePath);
+        await startVideo(5, defaultValues, defaultKey);
+        assert.deepEqual(await page.evaluate(() => window.reloadSeeks), [],
+            'Switching episodes while the reload is pending cancels the seek');
         assert.deepEqual(errors, []);
         console.log('PASS: Playback Tools, Global fallback, presets, themes, recovery settings and manual reload.');
     } finally {

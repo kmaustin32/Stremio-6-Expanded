@@ -7,6 +7,7 @@
     const playerCommand = 'ezra-playback';
     const channelKey = 'stremio-expanded-update-channel';
     const recoveryKey = 'stremio-expanded-playback-recovery';
+    const reloadStateKey = 'expandedPlaybackReload';
     const globalPresetKey = 'stremio-expanded-playback-default-v1';
     const animePresetKey = 'stremio-expanded-playback-anime-v1';
     const liveActionPresetKey = 'stremio-expanded-playback-live-action-v1';
@@ -16,6 +17,16 @@
     const pending = new Map();
     const navigation = window.navigation && 'oncurrententrychange' in window.navigation ? window.navigation : null;
     let updatePanel, playbackButton, playbackDialog, observer, mountQueued, playerLoad;
+    const reloadPath = location.hash.split('?')[0];
+    let pendingReload;
+    if (history.state?.[reloadStateKey]) {
+        // Consume the bookmark once and preserve the hosted router's history state.
+        const {[reloadStateKey]: saved, ...state} = history.state;
+        history.replaceState(state, '');
+        if (reloadPath.startsWith('#/player/') && Number.isSafeInteger(saved.positionMs) &&
+            saved.positionMs >= 0 && Number.isSafeInteger(saved.previousLoadId) &&
+            saved.previousLoadId > 0 && saved.expires > Date.now()) pendingReload = saved;
+    }
 
     function element(tag, label) {
         const node = document.createElement(tag);
@@ -58,6 +69,13 @@
         load.path = location.hash.split('?')[0];
         load.ready = true;
         load.globalPresetApplied = globalPresetApplied === true;
+        if (pendingReload && loadId > pendingReload.previousLoadId) {
+            const {positionMs, expires} = pendingReload;
+            pendingReload = undefined;
+            if (load.path === reloadPath && expires > Date.now()) {
+                send(playerCommand, 'resume-reload-' + loadId + '-' + positionMs);
+            }
+        }
         if (playbackDialog?.open && playbackDialog.playerPath === load.path) playbackDialog.resetForVideo();
     }
 
@@ -356,13 +374,13 @@
         showRecoveryPreference();
         popup.showRecoveryPreference = showRecoveryPreference;
         const reloadVideo = button('Reload video', () => {
-            const [path, query] = location.hash.split('?');
-            const position = videoStatus?.recovery?.position;
+            const path = location.hash.split('?')[0];
+            const positionMs = Math.round(videoStatus?.recovery?.position * 1000);
             if (reloadVideo.hidden || !playerLoad?.ready || playerLoad.path !== path || popup.playerPath !== path ||
-                !Number.isFinite(position) || position < 0) return;
-            const params = new URLSearchParams(query);
-            params.set('position', String(Math.floor(position)));
-            history.replaceState(history.state, '', path + '?' + params);
+                videoStatus.loadId !== playerLoad.id || !Number.isSafeInteger(positionMs) || positionMs < 0) return;
+            history.replaceState({...history.state, [reloadStateKey]: {
+                positionMs, previousLoadId: playerLoad.id, expires: Date.now() + 5 * 60 * 1000,
+            }}, '');
             location.reload();
         });
         reloadVideo.hidden = true;
@@ -466,7 +484,8 @@
             }
             const recoveryState = status.recovery?.state;
             reloadVideo.hidden = !status.ready || !playerLoad?.ready || recoveryState !== 'failed' ||
-                playerLoad.path !== popup.playerPath || !Number.isFinite(status.recovery.position);
+                playerLoad.path !== popup.playerPath || status.loadId !== playerLoad.id ||
+                !Number.isFinite(status.recovery.position) || status.recovery.position < 0;
             const recoveryMessage = recoveryState === 'recovering' ? 'Trying to resume playback…'
                 : recoveryState === 'failed' ? 'Playback is still stalled. You can reload this video.' : '';
             playerMessage = status.error || (status.ready ? recoveryMessage || status.cropMessage || '' : 'Play a video to use these tools.');
@@ -586,6 +605,7 @@
         }
     };
     function routeChanged() {
+        if (pendingReload && location.hash.split('?')[0] !== reloadPath) pendingReload = undefined;
         observer ??= new MutationObserver(() => {
             if (activeHelp() || activePlayer() || updatePanel?.isConnected ||
                 playbackButton?.isConnected || playbackDialog?.open) queueMount();

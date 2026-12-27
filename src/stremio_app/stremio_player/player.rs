@@ -437,7 +437,7 @@ impl PartialUi for Player {
         data.channel = ipc::Channel::new(Some((in_msg_sender, rpc_response_receiver)));
         let video_ready_state = Arc::new(Mutex::new(VideoReadyState::default()));
 
-        let mpv = Arc::new(create_mpv(window_handle));
+        let mpv = Arc::new(create_mpv(window_handle, mpv_config::path().as_deref()));
         data.audio_device = mpv.get_property::<String>("audio-device").ok();
         let mpv_event_client = mpv
             .create_client(None)
@@ -474,7 +474,7 @@ impl PartialUi for Player {
     }
 }
 
-fn create_mpv(window_handle: HWND) -> Mpv {
+fn create_mpv(window_handle: HWND, config: Option<&str>) -> Mpv {
     let mpv = Mpv::with_initializer(|initializer| {
         macro_rules! set_property {
             ($name:literal, $value:expr) => {
@@ -500,8 +500,6 @@ fn create_mpv(window_handle: HWND) -> Mpv {
             "stream-lavf-o",
             "reconnect=1,reconnect_on_network_error=1,reconnect_on_http_error=%23%408,429,500,502,503,504,reconnect_delay_max=15"
         );
-        // gpu-next: libplacebo VO with modern HDR tone-mapping; gpu, is the fallback.
-        set_property!("vo", "gpu-next,gpu,");
         let mut options = vec![
             ("gpu-context", "d3d11"),
             ("d3d11-output-format", "auto"),
@@ -514,22 +512,21 @@ fn create_mpv(window_handle: HWND) -> Mpv {
         if gpu_video_processing::unified_memory_architecture() {
             options.push(("profile", "fast"));
         } else {
-            options.extend([
-                ("deband", "yes"),
-                ("scale", "spline36"),
-                ("cscale", "spline36"),
-            ]);
+            options.push(("deband", "yes"));
         }
         for (name, value) in options {
             if let Err(error) = initializer.set_property(name, value) {
                 eprintln!("mpv: cannot set {name}={value}: {error:?}");
             }
         }
-        if let Err(error) = initializer.set_property("background-blur-radius", 25.0_f64) {
-            eprintln!("mpv: cannot set background-blur-radius: {error:?}");
+        // Apply the defaults after the GPU profile, then let the chosen file override them.
+        for (name, value) in mpv_config::defaults() {
+            if let Err(error) = initializer.set_property(name, value) {
+                eprintln!("mpv: cannot set {name}={value}: {error:?}");
+            }
         }
-        if let Some(path) = mpv_config::path() {
-            if let Err(error) = initializer.load_config(&path) {
+        if let Some(path) = config {
+            if let Err(error) = initializer.load_config(path) {
                 eprintln!("mpv: cannot load {path}: {error:?}");
             }
         }
@@ -1261,6 +1258,51 @@ fn create_message_thread(
 mod tests {
     use super::{is_spdif_fallback, loadfile_entry, mpv_event_id, Mpv, VideoReadyState};
     use std::time::{Duration, Instant};
+
+    #[test]
+    fn bundled_defaults_and_custom_mpv_config() {
+        let mpv = super::create_mpv(std::ptr::null_mut(), None);
+        let option = |name: &str| {
+            mpv.get_property::<String>(&format!("options/{name}"))
+                .unwrap()
+        };
+        assert_eq!(option("vo"), "gpu-next");
+        assert_eq!(option("border-background"), "blur");
+        assert_eq!(
+            option("background-blur-radius").parse::<f64>().unwrap(),
+            20.0
+        );
+        assert_eq!(option("scale"), "ewa_lanczos");
+        assert_eq!(option("cscale"), "ewa_lanczos");
+        assert_eq!(option("cache"), "yes");
+        assert_eq!(option("cache-on-disk"), "no");
+        assert_eq!(option("demuxer-max-bytes"), "2147483648");
+        assert_eq!(option("demuxer-max-back-bytes"), "1073741824");
+        drop(mpv);
+
+        let file = std::env::temp_dir().join(format!("{}.conf", uuid::Uuid::new_v4()));
+        std::fs::write(
+            &file,
+            "cache=no\ndemuxer-max-bytes=1024MiB\nscale=bilinear\n",
+        )
+        .unwrap();
+        let mpv = super::create_mpv(std::ptr::null_mut(), file.to_str());
+        std::fs::remove_file(file).unwrap();
+        assert_eq!(mpv.get_property::<String>("options/cache").unwrap(), "no");
+        assert_eq!(
+            mpv.get_property::<String>("options/demuxer-max-bytes")
+                .unwrap(),
+            "1073741824"
+        );
+        assert_eq!(
+            mpv.get_property::<String>("options/scale").unwrap(),
+            "bilinear"
+        );
+        assert_eq!(
+            mpv.get_property::<String>("options/cscale").unwrap(),
+            "ewa_lanczos"
+        );
+    }
 
     #[test]
     fn mpv_identifies_each_load_request() {

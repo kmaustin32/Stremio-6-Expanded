@@ -179,16 +179,20 @@ def run(args, script, assets, ffmpeg, output):
             assert green >= 130, f'A black bar or seam remains at ({x}, {y}): green={green}'
 
     try:
-        settings = {'config': 'no', 'load-scripts': 'no', 'terminal': 'no', 'ao': 'null',
-                    'vo': 'gpu-next', 'gpu-api': 'd3d11', 'wid': str(window),
+        defaults = (assets.parents[2] / 'mpv.conf').read_text(encoding='utf-8')
+        settings = dict(line.split('=', 1) for line in defaults.splitlines() if line)
+        settings.update({'config': 'no', 'load-scripts': 'no', 'terminal': 'no', 'ao': 'null',
+                    'gpu-api': 'd3d11', 'wid': str(window),
                     'hwdec': 'auto' if args.hardware else 'no',
-                    'screenshot-high-bit-depth': 'no', 'border-background': 'color',
-                    'gpu-shader-cache-dir': str(output / 'shader-cache')}
+                    'screenshot-high-bit-depth': 'no',
+                    'gpu-shader-cache-dir': str(output / 'shader-cache')})
         if not args.hardware:
             settings['d3d11-warp'] = 'yes'
         for key, value in settings.items():
             assert dll.mpv_set_option_string(player, key.encode(), value.encode()) >= 0, key
         assert dll.mpv_initialize(player) >= 0
+        assert prop('border-background') == 'blur'
+        setprop('border-background', 'color')
         command('load-script', script)
         wait(lambda: state() == 'idle')
         load('bars')

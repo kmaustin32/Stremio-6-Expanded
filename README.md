@@ -4,6 +4,13 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.3.6
+
+- Updated the official streaming server to **4.25.2** and included the upstream GPL-3.0 license.
+- The [built-in mpv defaults](mpv.conf) use **gpu-next**, ambient blur with a radius of **20**, and **ewa_lanczos** for both image and chroma scaling.
+- mpv caches media in memory with limits of **2 GiB ahead** and **1 GiB behind**. The streaming server manages its own cache separately.
+- To override these defaults, choose a file under **Settings → Playback and app → Custom mpv config** and fully restart Expanded. The packaged `mpv.conf` is a reference copy of the embedded defaults. Saved Playback Tools presets still control blur, upscaling and sharpening.
+
 ## What's new in 5.3.5
 
 - **Automatic playback recovery** checks for a stall after five seconds without progress. If there’s a gap in the buffer, it can retry the current position or step forward by up to a quarter second to a playable point. It waits up to 12 seconds for buffering caused by a recovery seek. Regular buffering, pauses and manual seeks stay under the player’s control.
@@ -134,7 +141,7 @@ To set up your usual playback settings, select **Global** under **Playback prese
 | **Ctrl+7** | Select FSR upscaling |
 | **Ctrl+8** | Clear the active shaders |
 
-Black-bar detection keeps the original framing when the bars cannot be confirmed. Use **Ctrl+B** after cropping to blur the newly exposed space.
+Black-bar detection keeps the original framing when the bars cannot be confirmed. Use **Ctrl+B** to toggle blur in the newly exposed space.
 
 With **Auto Play** off, the next-episode prompt can still show **Watch now** near the end of an episode. The popup-duration setting controls when it appears, and **Disabled** hides it.
 

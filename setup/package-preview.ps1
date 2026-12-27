@@ -18,7 +18,7 @@ $installer = Join-Path $out "$prefix-Setup.exe"
 $zip = Join-Path $out "$prefix.zip"
 
 Copy-Item 'target/x86_64-pc-windows-msvc/release/stremio-shell-ng.exe' (Join-Path $payload 'Stremio 6 Expanded.exe')
-Copy-Item 'libmpv-2.dll', 'server.js', 'README.md' $payload
+Copy-Item 'libmpv-2.dll', 'server.js', 'README.md', 'LICENSE.md', 'mpv.conf' $payload
 Copy-Item -Path 'bin/*' -Destination $payload
 
 $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6/ISCC.exe'

@@ -1,7 +1,7 @@
 # Keeping official updates compatible with the fork
 
-The current official baseline is [Stremio/stremio-shell-ng main at 22144f3](https://github.com/Stremio/stremio-shell-ng/commit/22144f31f911718d8c4ccf83a83b3a3871933691)
-(official shell 5.0.31, streaming server 4.24.0). Expanded 5.3.0 includes the
+The current official baseline is [Stremio/stremio-shell-ng main at 350cdae](https://github.com/Stremio/stremio-shell-ng/commit/350cdae74970df904709547fda0206296eb48f56)
+(official shell 5.0.31, streaming server 4.25.2). Expanded 5.3.6 includes the
 mini player, audio output reporting, delay and passthrough support. Keep the
 passthrough fallback on its own mpv client so the main event loop can match
 playlist entries to playback presets during rapid source changes.
@@ -26,6 +26,8 @@ wrappers preserve the original factory's `toString` contract so they can
 compose without hiding component signatures from each other.
 Review changes to the native message routing, player initialization, app profile,
 installer identity and packaging as well as direct edits to those modules.
+Keep the bundled `mpv.conf` defaults after the hardware profile and before the
+user-selected configuration. Test both paths with the bundled libmpv.
 
 ## Checks before merging or releasing
 

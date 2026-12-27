@@ -4,6 +4,12 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.3.7
+
+- **Playback Tools → Copy playback report** now shows the audio format, sample rate and channel count mpv sends to Windows alongside the source track details.
+- The report keeps the last 24 audio events for the current video, including reported underruns, device list changes and output resets. Each entry includes the playback position and elapsed time since the event.
+- If audio cuts out, press **Alt+X** and copy the report after sound returns, before switching videos. Bluetooth interruptions can occur after Windows receives the audio and may leave no event in mpv.
+
 ## What's new in 5.3.6
 
 - Updated the official streaming server to **4.25.2** and included the upstream GPL-3.0 license.

@@ -93,10 +93,9 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - Updated the official Stremio streaming server to 4.25.2.
-          - Built-in mpv defaults now use gpu-next, ambient blur at radius 20 and ewa_lanczos for image and chroma scaling.
-          - The mpv memory cache allows 2 GiB ahead and 1 GiB behind. The streaming server has its own cache.
-          - Your selected mpv.conf can override these values. To use the built-in defaults, select Default under Settings → Playback and app → Custom mpv config and restart Expanded. Saved Playback Tools presets still apply.
+          - Playback reports now show the format, sample rate and channel count mpv sends to Windows.
+          - The report includes up to 24 recent audio events for the current video, with playback positions and timing. These include reported underruns, device changes and output reconfiguration.
+          - After a dropout, press **Alt+X → Copy playback report** before changing videos. Bluetooth interruptions may leave no event in mpv.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

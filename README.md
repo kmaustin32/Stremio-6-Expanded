@@ -138,6 +138,8 @@ Black-bar detection keeps the original framing when the bars cannot be confirmed
 
 With **Auto Play** off, the next-episode prompt can still show **Watch now** near the end of an episode. The popup-duration setting controls when it appears, and **Disabled** hides it.
 
+mpv handles fonts embedded in the media or subtitle file and installed system fonts. Subtitles with separate font URLs stay in the WebUI libass renderer.
+
 ## Artwork and spoiler blur
 
 Home and Library posters, episode details, the player episode panel, and next-episode prompts handle missing or broken artwork. Episode previews try episode-specific images first, including absolute episode numbers for supported anime, then fall back to show artwork or a placeholder. Unwatched-episode blur follows the image through each fallback.
@@ -149,3 +151,7 @@ On Windows with Rust, MSVC build tools, and Inno Setup, run `./build.ps1` to pro
 Follow the [step-by-step maintenance guide](docs/MAINTENANCE.md) to merge official shell updates, test the fork, and publish a stable Windows release.
 
 Official shell updates and hosted interface updates follow separate release cycles. See [upstream integration and compatibility checks](docs/UPSTREAM.md) for the details behind the maintenance workflow.
+
+## License
+
+Copyright © 2021-2026 Smart Code OOD. Released under the GPL-3.0 license, see [LICENSE](/LICENSE.md).

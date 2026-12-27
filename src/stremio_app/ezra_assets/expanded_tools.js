@@ -203,6 +203,7 @@
             'Audio timestamp / A/V sync: ' + seconds(sample.audioPts) + ' / ' + seconds(sample.avsync),
         ];
         const details = report.details || {};
+        const audioEvents = Array.isArray(report.audioEvents) ? report.audioEvents : [];
         const incident = report.recovery?.incident;
         const cache = incident?.cache || {};
         return [
@@ -216,6 +217,8 @@
             'Position / duration: ' + seconds(details.position) + ' / ' + seconds(details.duration),
             'Speed / paused / seekable: ' + number(details.speed) + ' / ' + yesNo(details.paused) + ' / ' + yesNo(details.seekable),
             ...audio(details),
+            'Audio output format / Hz / channels: ' + (details.outputFormat || 'Unavailable') + ' / ' +
+                number(details.outputRate) + ' / ' + number(details.outputChannels),
             'Audio delay / volume (%) / muted: ' + seconds(details.audioDelay) + ' / ' + number(details.volume) + ' / ' + yesNo(details.muted),
             'Cache input (bytes/s): ' + number(details.cacheSpeed),
             'Waiting for buffer: ' + yesNo(report.buffering),
@@ -231,6 +234,17 @@
             'Recovery state: ' + (report.recovery?.state || 'Unavailable'),
             'Automatic recovery attempts: ' + number(report.recovery?.attempts),
             'Last recovery action: ' + (action(report.recovery?.action) ?? 'None'),
+            ...(Array.isArray(report.audioEvents) ? [
+                '',
+                'Audio events since playback started (last 24, current video)',
+                ...(audioEvents.length ? audioEvents.map(event => {
+                    const context = [event.paused && 'paused', event.seeking && 'seeking',
+                        event.buffering && 'buffering'].filter(Boolean);
+                    return seconds(event.age) + ' ago at ' + seconds(event.position) + ' · ' + event.label +
+                        (context.length ? ' (' + context.join(', ') + ')' : '') +
+                        ' · Audio timestamp / A/V sync: ' + seconds(event.audioPts) + ' / ' + seconds(event.avsync);
+                }) : ['No audio events reported by mpv.']),
+            ] : []),
             ...(incident ? [
                 '',
                 'Most recent stall in this app session (may be from a previous video)',

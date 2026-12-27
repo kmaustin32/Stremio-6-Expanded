@@ -1,3 +1,4 @@
+mod audio_events;
 pub mod player;
 pub use player::Player;
 pub mod communication;

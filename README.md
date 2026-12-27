@@ -128,6 +128,8 @@ Go to **Settings → Help and about** to see the installed Expanded version and 
 
 Open **Playback Tools** above the seek bar for ambient border blur, black-bar detection and restore, upscaling, and sharpening. The translucent panel follows the selected Stremio theme. **Copy playback report** includes the audio codec, output backend, sample rate, A/V sync, decoder, frame timing, buffer and video processing details available from mpv. It omits titles, filenames, stream URLs, device names and account details.
 
+For audio dropouts, copy the report before switching videos. It shows the output format and up to 24 recent audio events, including buffer underruns, device list changes and output reconfiguration. The times are relative to the report. Bluetooth interruptions after Windows receives the audio may leave no event in mpv.
+
 To set up your usual playback settings, select **Global** under **Playback preset** and choose **Save current preset**. Each video starts with Global if you've saved it. Choose **Clear preset** with Global selected to use Default on future videos. **Anime** and **Live Action** are available through **Apply preset** for the current video.
 
 | Shortcut | Action |

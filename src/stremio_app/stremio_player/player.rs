@@ -1,3 +1,4 @@
+use super::audio_events::{audio_warning, AudioHistory};
 use crate::stremio_app::gpu_video_processing;
 use crate::stremio_app::ipc;
 use crate::stremio_app::mpv_config;
@@ -449,10 +450,6 @@ impl PartialUi for Player {
             Arc::clone(&video_ready_state),
             ready_sender,
         );
-        let spdif_fallback_client = mpv
-            .create_client(None)
-            .expect("cannot create MPV passthrough fallback client");
-        let _spdif_fallback_thread = create_spdif_fallback_thread(spdif_fallback_client);
         let gpu_video_processing = Arc::new(AtomicBool::new(false));
         let _display_thread = create_display_output_thread(
             Arc::clone(&mpv),
@@ -936,7 +933,12 @@ fn create_event_thread(
 /// When `audio-spdif` is set but the audio output can't take passthrough (headphones, speakers,
 /// receiver off), mpv falls back to decoding the audio and then never starts playback.
 /// Clearing `audio-spdif` gets the file playing, decoded; the web UI sets it again on the next load.
-fn create_spdif_fallback_thread(mpv_client: Mpv) -> JoinHandle<()> {
+fn start_audio_monitor(mpv: &Mpv) -> AudioHistory {
+    let mpv_client = mpv
+        .create_client(None)
+        .expect("cannot create MPV passthrough fallback client");
+    let history = AudioHistory::default();
+    let events = history.clone();
     thread::spawn(move || {
         // The fallback is only reported in mpv's verbose log.
         let level = CString::new("v").expect("valid log level");
@@ -947,20 +949,52 @@ fn create_spdif_fallback_thread(mpv_client: Mpv) -> JoinHandle<()> {
             eprintln!("mpv: cannot watch for the passthrough fallback: {error}");
             return;
         }
+        if let Err(error) = mpv_client.observe_property("audio-device-list", Format::String, 0) {
+            eprintln!("mpv: cannot observe audio device changes: {error:#}");
+        }
+        let mut playing = false;
         loop {
-            match mpv_client.wait_event(-1.0) {
-                Some(Ok(Event::LogMessage { prefix, text, .. }))
-                    if is_spdif_fallback(prefix, text) =>
-                {
-                    if let Err(error) = mpv_client.set_property("audio-spdif", "") {
-                        eprintln!("mpv: cannot turn off passthrough after the fallback: {error:#}");
+            let label = match mpv_client.wait_event(-1.0) {
+                Some(Ok(Event::StartFile)) => {
+                    playing = false;
+                    events.clear();
+                    None
+                }
+                Some(Ok(Event::PlaybackRestart)) => {
+                    playing = true;
+                    None
+                }
+                Some(Ok(Event::EndFile(_))) => {
+                    playing = false;
+                    None
+                }
+                Some(Ok(Event::LogMessage { prefix, text, .. })) => {
+                    if is_spdif_fallback(prefix, text) {
+                        if let Err(error) = mpv_client.set_property("audio-spdif", "") {
+                            eprintln!(
+                                "mpv: cannot turn off passthrough after the fallback: {error:#}"
+                            );
+                        }
+                        Some("Passthrough fell back to PCM")
+                    } else {
+                        audio_warning(prefix, text)
                     }
                 }
+                Some(Ok(Event::AudioReconfig)) => Some("Audio output reconfigured"),
+                Some(Ok(Event::PropertyChange {
+                    name: "audio-device-list",
+                    ..
+                })) => Some("Audio device list changed"),
+                Some(Ok(Event::QueueOverflow)) => Some("mpv event queue overflow"),
                 Some(Ok(Event::Shutdown)) => break,
-                _ => {}
+                _ => None,
+            };
+            if let Some(label) = label.filter(|_| playing) {
+                events.record(&mpv_client, label);
             }
         }
-    })
+    });
+    history
 }
 
 fn is_spdif_fallback(prefix: &str, text: &str) -> bool {
@@ -976,6 +1010,7 @@ fn create_message_thread(
     rpc_response_sender: Sender<String>,
     video_ready_state: SharedVideoReadyState,
 ) -> JoinHandle<()> {
+    let audio_history = start_audio_monitor(&mpv);
     thread::spawn(move || {
         // -- Helpers --
         let subtitle_mpv = mpv
@@ -1111,6 +1146,12 @@ fn create_message_thread(
                         .unwrap_or_else(
                             |_| serde_json::json!({"error": "Playback tools are unavailable."}),
                         );
+                    if let Some(report) = status["report"].as_object_mut() {
+                        report.insert(
+                            "audioEvents".into(),
+                            serde_json::json!(audio_history.snapshot()),
+                        );
+                    }
                     status["loadId"] = serde_json::json!(
                         video_ready_state
                             .lock()

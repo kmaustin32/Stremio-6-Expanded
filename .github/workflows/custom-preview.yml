@@ -93,9 +93,8 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - Playback reports now show the format, sample rate and channel count mpv sends to Windows.
-          - The report includes up to 24 recent audio events for the current video, with playback positions and timing. These include reported underruns, device changes and output reconfiguration.
-          - After a dropout, press **Alt+X → Copy playback report** before changing videos. Bluetooth interruptions may leave no event in mpv.
+          - Saved Anime and Live Action presets now apply automatically. Global covers unknown titles and missing category presets, with Default as the final fallback.
+          - Playback Tools reopens on the last preset applied to the current video. A manual choice takes priority over a pending category lookup.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

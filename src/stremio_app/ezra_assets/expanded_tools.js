@@ -58,6 +58,33 @@
         } catch {return null;}
     }
 
+    function playerTitle(path) {
+        const [, route, , , , type, encodedId] = path.split('/');
+        if (route !== 'player' || !['movie', 'series', 'anime'].includes(type) || !encodedId) return null;
+        try {
+            const id = decodeURIComponent(encodedId);
+            if (!/^[\w.:-]{1,256}$/.test(id)) return null;
+            return {type, id};
+        } catch {return null;}
+    }
+
+    async function applyCategoryPreset(load) {
+        const title = playerTitle(load.path);
+        if (!title || (!readPreset(animePresetKey) && !readPreset(liveActionPresetKey))) return;
+        let category;
+        try {
+            category = await window.__stremioForkLists?.playbackCategory(title.id, title.type);
+        } catch {return;}
+        if (playerLoad !== load || load.manualPreset || location.hash.split('?')[0] !== load.path) return;
+        const key = category === 'anime' ? animePresetKey : category === 'live-action' ? liveActionPresetKey : null;
+        const preset = key && readPreset(key);
+        if (preset) send(playerCommand, presetCommand(load.id, key, preset));
+    }
+
+    function presetCommand(id, key, preset) {
+        return 'apply-preset-' + id + '-' + presetValue(preset) + ':' + key;
+    }
+
     function onVideoReady({loadId, ready, globalPresetApplied}) {
         if (!Number.isSafeInteger(loadId) || loadId <= 0) return;
         if (ready === false && (!playerLoad || loadId > playerLoad.id)) {
@@ -68,7 +95,8 @@
         if (ready !== true || !activePlayer() || load?.id !== loadId || load.ready) return;
         load.path = location.hash.split('?')[0];
         load.ready = true;
-        load.globalPresetApplied = globalPresetApplied === true;
+        load.activePreset = globalPresetApplied ? globalPresetKey : 'default';
+        applyCategoryPreset(load);
         if (pendingReload && loadId > pendingReload.previousLoadId) {
             const {positionMs, expires} = pendingReload;
             pendingReload = undefined;
@@ -406,18 +434,18 @@
         presetLabel.htmlFor = scope.id;
         const presetSummary = element('span');
         let videoStatus;
-        const startupScope = () => playerLoad?.path === popup.playerPath && playerLoad.globalPresetApplied &&
-            readPreset(globalPresetKey) ? globalPresetKey : 'default';
-        scope.value = startupScope();
+        const activeScope = () => playerLoad?.path === popup.playerPath ? playerLoad.activePreset : 'default';
+        scope.value = activeScope();
         const selectedPreset = () => scope.value === 'default'
             ? defaultPreset : readPreset(scope.value);
         const canApplyPreset = preset => preset && videoStatus?.ready && playerLoad?.ready &&
-            playerLoad.path === popup.playerPath && location.hash.split('?')[0] === popup.playerPath;
+            videoStatus.loadId === playerLoad.id && playerLoad.path === popup.playerPath && location.hash.split('?')[0] === popup.playerPath;
         function applySelectedPreset() {
             const preset = selectedPreset();
             if (!canApplyPreset(preset)) return;
             applySharpening();
-            operate('apply-preset-' + playerLoad.id + '-' + presetValue(preset));
+            playerLoad.manualPreset = true;
+            operate(presetCommand(playerLoad.id, scope.value, preset));
         }
         const applySaved = button('Apply preset', applySelectedPreset);
         const saveDefault = button('Save current preset', () => {
@@ -428,6 +456,7 @@
         });
         const clearDefault = button('Clear preset', () => savePreset(null));
         scope.addEventListener('change', () => {
+            popup.stagedPreset = true;
             feedback = '';
             showSavedPreset();
             renderMessage();
@@ -459,10 +488,16 @@
             updatePresetButtons(preset);
         }
         showSavedPreset();
+        popup.presetApplied = () => {
+            if (popup.stagedPreset || playerLoad.path !== popup.playerPath) return;
+            scope.value = activeScope();
+            showSavedPreset();
+        };
         popup.resetForVideo = () => {
+            popup.stagedPreset = false;
             cancelAnimationFrame(sharpenFrame);
             sharpenFrame = undefined;
-            scope.value = startupScope();
+            scope.value = activeScope();
             feedback = '';
             reloadVideo.hidden = true;
             showSavedPreset();
@@ -574,6 +609,11 @@
             receive?.(payload);
         } else if (name === 'expanded-playback-status') playbackDialog?.showStatus(payload);
         else if (name === 'mpv-event-video-ready') onVideoReady(payload);
+        else if (name === 'expanded-preset-applied' && playerLoad?.ready && payload.loadId === playerLoad.id &&
+            ['default', animePresetKey, liveActionPresetKey, globalPresetKey].includes(payload.key)) {
+            playerLoad.activePreset = payload.key;
+            playbackDialog?.presetApplied();
+        }
     });
 
     const activeHelp = () => /^#\/settings\/help\/?(?:\?|$)/.test(location.hash);

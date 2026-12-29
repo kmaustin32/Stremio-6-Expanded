@@ -68,6 +68,8 @@ async function assertInsetFocus(control, accent) {
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
         await page.route('https://expanded-fixture.test/**', route => route.fulfill({status:404,body:'synthetic fixture'}));
+        await page.route('https://v3-cinemeta.strem.io/meta/series/tt1234567.json', route =>
+            route.fulfill({headers:{'Access-Control-Allow-Origin':'*'}, json:{meta:{id:'tt1234567', genres:['Drama']}}}));
         await page.addInitScript({content:
             'window.fixtureExpandedVersion = ' + JSON.stringify(version) + ';\n' +
             'window.fixtureBetaUpdate = ' + JSON.stringify(betaUpdate) + ';\n' + String.raw`
@@ -153,12 +155,13 @@ async function assertInsetFocus(control, accent) {
                     if (/^shader-[1-7]$/.test(arg)) shader = Number(arg.at(-1));
                     if (arg === 'upscaling-off') shader = 0;
                     if (/^sharpen-\d+$/.test(arg)) sharpening = Number(arg.slice(8));
-                    const preset = /^apply-preset-(\d+)-(\d+)-(\d+)-([01])$/.exec(arg);
+                    const preset = /^apply-preset-(\d+)-(\d+)-(\d+)-([01]):(.+)$/.exec(arg);
                     if (preset && Number(preset[1]) === currentLoad && readyLoad === currentLoad) {
                         presetBaseline ??= {blur,shader,sharpening};
                         shader = Number(preset[2]);
                         sharpening = Number(preset[3]);
                         blur = preset[4] === '1';
+                        send('expanded-preset-applied', {loadId:currentLoad, key:preset[5]});
                     }
                     if (arg === 'status') queueMicrotask(() => send('expanded-playback-status',{
                         ready:true,loadId:window.fixtureStatusLoad ?? readyLoad,blur,shader,crop,sharpening,recovery:window.fixtureRecovery,sharpeningAvailable:!window.fixtureDisableSharpening,cropMessage:crop === 'locked' ?
@@ -580,7 +583,12 @@ async function assertInsetFocus(control, accent) {
         const originalGlobal = [7,20,false], editedGlobal = [0,30,false], defaultValues = [0,0,true];
         assert.deepEqual(await page.evaluate(() => window.globalPresetUpdates), ['7-20-0'],
             'An existing Global preset is sent to the player when the UI starts');
-        await startVideo(1, originalGlobal, globalKey);
+        const animeValues = [1,75,true];
+        await startVideo(1, animeValues, animeKey);
+        await page.evaluate(() => window.chrome.webview.dispatchEvent(new MessageEvent('message', {
+            data:{args:['expanded-preset-applied', {loadId:0, key:'default'}]}
+        })));
+        assert.equal(await scope.inputValue(), animeKey, 'A stale confirmation cannot change the active preset');
         const stagePreset = async (key, previous) => {
             const commands = await page.evaluate(() => window.playerCalls);
             await scope.selectOption(key);
@@ -588,9 +596,14 @@ async function assertInsetFocus(control, accent) {
                 'Choosing a preset must not send a player command');
             await waitLivePreset(...previous);
         };
-        await stagePreset(liveKey, originalGlobal);
+        await stagePreset(liveKey, animeValues);
         await applyPreset.click();
         await waitLivePreset(0, 30, false);
+        await stagePreset(globalKey, editedGlobal);
+        await tools.getByRole('button',{name:'Done'}).click();
+        await page.keyboard.press('Alt+x');
+        await waitLivePreset(...editedGlobal);
+        assert.equal(await scope.inputValue(), liveKey, 'Reopening shows the applied preset, discarding a staged choice');
         await stagePreset(globalKey, [0,30,false]);
         await applyPreset.click();
         await waitLivePreset(...originalGlobal);
@@ -612,40 +625,53 @@ async function assertInsetFocus(control, accent) {
         await applyPreset.click();
         await waitLivePreset(0, 0, true);
         await restoreFrame.waitFor();
-        assert.deepEqual((await page.evaluate(() => window.playerCalls)).filter(action => action.startsWith('apply-preset-')),
-            ['apply-preset-1-0-30-0','apply-preset-1-7-20-0','apply-preset-1-1-75-1','apply-preset-1-1-75-1','apply-preset-1-0-0-1']);
+        assert.deepEqual((await page.evaluate(() => window.playerCalls)).filter(action => action.startsWith('apply-preset-')).map(action => action.split(':')[0]),
+            ['apply-preset-1-1-75-1','apply-preset-1-0-30-0','apply-preset-1-7-20-0','apply-preset-1-1-75-1','apply-preset-1-1-75-1','apply-preset-1-0-0-1']);
         await stagePreset(animeKey, [0,0,true]);
         await applyPreset.click();
         await waitLivePreset(1, 75, true);
         await page.evaluate(() => window.fixtureVideoReady(true, 1));
         await waitLivePreset(1, 75, true);
         await navigatePlayer(playerPath('kitsu:2','kitsu:2:2','https://expanded-fixture.test/another-source.json'));
-        await startVideo(2, originalGlobal, globalKey);
-        await stagePreset(liveKey, originalGlobal);
+        await startVideo(2, animeValues, animeKey);
+        await stagePreset(liveKey, animeValues);
         await applyPreset.click();
         await waitLivePreset(...editedGlobal);
         await stagePreset(globalKey, editedGlobal);
         await savePreset();
         await waitLivePreset(...editedGlobal);
         assert.deepEqual(await page.evaluate(() => window.globalPresetUpdates), ['7-20-0','0-30-0']);
-        await startVideo(3, editedGlobal, globalKey, {menuOpen:true});
+        await startVideo(3, animeValues, animeKey, {menuOpen:true});
         await page.evaluate(() => window.fixtureVideoReady(false, 4));
         await navigatePlayer(playerPath('tt1234567','tt1234567:1:1'));
-        await startVideo(4, editedGlobal, globalKey, {alreadyLoading:true});
+        await startVideo(4, editedGlobal, liveKey, {alreadyLoading:true});
+        await page.evaluate(() => {
+            const lists = window.__stremioForkLists;
+            lists.playbackCategory = () => new Promise(resolve => { window.finishCategory = resolve; });
+        });
+        await startVideo(5, editedGlobal, globalKey, {menuOpen:true});
+        await stagePreset(animeKey, editedGlobal);
+        await applyPreset.click();
+        await waitLivePreset(...animeValues);
+        await page.evaluate(() => window.finishCategory('live-action'));
+        await tools.getByRole('button',{name:'Done'}).click();
+        await page.keyboard.press('Alt+x');
+        await waitLivePreset(...animeValues);
+        assert.equal(await scope.inputValue(), animeKey, 'A late classification cannot override a manual preset');
         const barePath = '#/player/' + encodeURIComponent(stream);
         await navigatePlayer(barePath);
-        await startVideo(5, editedGlobal, globalKey);
+        await startVideo(6, editedGlobal, globalKey);
         assert.equal(await scope.locator('option').count(), 4);
         await clearPreset.click();
         await tools.getByText('Saved preset cleared.').waitFor();
         await waitLivePreset(...editedGlobal);
         assert.equal(await applyPreset.isDisabled(), true, 'An unsaved Global preset cannot be applied');
         await page.evaluate(() => {
-            window.fixtureVideoReady(false, 6);
-            window.fixtureVideoReady(true, 5);
+            window.fixtureVideoReady(false, 7);
+            window.fixtureVideoReady(true, 6);
         });
-        await startVideo(6, defaultValues, defaultKey, {alreadyLoading:true, menuOpen:true});
-        assert.deepEqual(await page.evaluate(() => window.nativePresetLoads), [1,2,3,4,5,6]);
+        await startVideo(7, defaultValues, defaultKey, {alreadyLoading:true, menuOpen:true});
+        assert.deepEqual(await page.evaluate(() => window.nativePresetLoads), [1,2,3,4,5,6,7]);
         assert.deepEqual(await page.evaluate(() => window.globalPresetUpdates), ['7-20-0','0-30-0','']);
         await page.evaluate(key => localStorage.setItem(key, '{"shader":99,"sharpening":123,"blur":false}'), globalKey);
         await page.reload();
@@ -735,7 +761,7 @@ async function assertInsetFocus(control, accent) {
         await reloadVideo.click();
         await secondReload;
         await navigatePlayer(titlePath);
-        await startVideo(5, defaultValues, defaultKey);
+        await startVideo(5, animeValues, animeKey);
         assert.deepEqual(await page.evaluate(() => window.reloadSeeks), [],
             'Switching episodes while the reload is pending cancels the seek');
         assert.deepEqual(errors, []);

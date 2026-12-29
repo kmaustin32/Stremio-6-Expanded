@@ -269,6 +269,10 @@ const injected = ['next_episode.js','fork-lists.js','library_adapter.js','episod
         assert.deepEqual(Object.keys(exported).sort(), ['format','lists','version']);
         assert.ok(exported.lists.find(list => list.id === 'anime').items.includes('tt101'));
         assert.ok(exported.lists.some(list => list.name === 'Weekend'));
+        const category = id => page.evaluate(id => window.__stremioForkLists.playbackCategory(id, 'movie'), id);
+        assert.equal(await category('tt101'), 'anime', 'Manual Library assignment takes precedence');
+        assert.equal(await category('tt99999999'), 'anime', 'The cached anime index identifies IMDb titles');
+        assert.equal(await category('unknown:12'), null, 'Unknown providers use the fallback preset');
         const source = backup.locator('input[type=file]');
         const upload = data => source.setInputFiles({
             name:'restore.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(data)),

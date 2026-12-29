@@ -1201,23 +1201,28 @@ fn create_message_thread(
                     {
                         continue;
                     }
-                    Some(selection)
+                    let (selection, key) = selection.split_once(':').unwrap_or((selection, ""));
+                    Some((load_id, selection, key))
                 } else {
                     None
                 };
-                if let Err(error) = ezra_playback
+                let result = ezra_playback
                     .as_mut()
                     .map_err(|error| error.to_string())
                     .and_then(|playback| {
                         match selection {
-                            Some(selection) => playback.apply_media_preset(&mpv, selection),
+                            Some((_, selection, _)) => playback.apply_media_preset(&mpv, selection),
                             None => playback.handle(&mpv, action),
                         }
                         .map_err(|error| error.to_string())
-                    })
-                {
+                    });
+                if let Err(error) = result {
                     eprintln!("Ezra playback: {error}");
                     let _ = mpv.command("show-text", &["Ezra playback option unavailable"]);
+                } else if let Some((load_id, _, key)) = selection {
+                    let _ = rpc_response_sender.send(RPCResponse::response_message(Some(
+                        serde_json::json!(["expanded-preset-applied", {"loadId": load_id, "key": key}]),
+                    )));
                 }
                 continue;
             }

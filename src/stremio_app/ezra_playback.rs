@@ -379,9 +379,10 @@ impl Playback {
     }
 
     pub fn apply_media_preset(&mut self, mpv: &Mpv, selection: &str) -> Result<()> {
-        if mpv.get_property::<i64>("video-params/w").unwrap_or(0) <= 0 {
-            return Ok(());
-        }
+        anyhow::ensure!(
+            mpv.get_property::<i64>("video-params/w").unwrap_or(0) > 0,
+            "Video is not ready for a playback preset"
+        );
         self.apply_preset(mpv, self.parse_preset(selection)?)
     }
 

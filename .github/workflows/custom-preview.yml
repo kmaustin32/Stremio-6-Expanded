@@ -93,8 +93,9 @@ jobs:
           }
           $notes = Join-Path $env:RUNNER_TEMP 'release-notes.md'
           @"
-          - Saved Anime and Live Action presets now apply automatically. Global covers unknown titles and missing category presets, with Default as the final fallback.
-          - Playback Tools reopens on the last preset applied to the current video. A manual choice takes priority over a pending category lookup.
+          - Adjust **Blur strength** from 1 to 50 in **Playback Tools** (Alt+X). The background updates as you drag, even while paused.
+          - Save a different strength for Anime, Live Action and Global. Older presets and Default use your configured mpv radius, which defaults to 20.
+          - The playback report includes the current strength.
 
           Use the installer or extract the portable ZIP and run **Stremio 6 Expanded.exe**. Stremio 6 Expanded uses its own app profile. The installer adds its own Start menu entry and downloads WebView2 if needed.
 

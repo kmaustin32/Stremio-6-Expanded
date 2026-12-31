@@ -437,16 +437,36 @@ def run(args, script, assets, ffmpeg, output):
         sharpener = assets / 'shaders/ExpandedSharpness.glsl'
         amount = 'ExpandedSharpness/amount'
 
-        def edge_contrast(width=800, height=600):
+        def rendered_pixels():
             pump(0.2)
             picture = output / 'sharpen.png'
             command('screenshot-to-file', picture, 'window')
             pixels = subprocess.check_output([ffmpeg, '-hide_banner', '-loglevel', 'error',
                 '-i', str(picture), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
                 creationflags=subprocess.CREATE_NO_WINDOW)
+            return pixels
+
+        def edge_contrast(width=800, height=600):
+            pixels = rendered_pixels()
             middle = height // 2 * width + width // 2
             row = pixels[(middle - 80) * 3:(middle + 80) * 3:3]
             return sum(abs(left - right) for left, right in zip(row, row[1:]))
+
+        # The unscaled picture occupies the middle 320 pixels. Compare the
+        # same paused frame at both ends of the blur slider.
+        setprop('video-unscaled', 'yes')
+        setprop('border-background', 'blur')
+        setprop('background-blur-radius', 1)
+        low = rendered_pixels()
+        setprop('background-blur-radius', 50)
+        high = rendered_pixels()
+        middle = 300 * 800 * 3
+        picture = slice(middle + 240 * 3, middle + 560 * 3)
+        assert low[picture] == high[picture], 'Changing blur must preserve the picture'
+        assert low[middle:middle + 220 * 3] != high[middle:middle + 220 * 3], 'Blur must change the border'
+        assert prop('pause') == 'yes'
+        setprop('background-blur-radius', settings['background-blur-radius'])
+        print('PASS: live blur strength changes only the border of a paused video')
 
         def check_sharpening(width=800, height=600):
             upscale = prop('glsl-shaders')

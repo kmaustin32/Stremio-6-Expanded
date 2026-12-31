@@ -85,6 +85,7 @@ async function assertInsetFocus(control, accent) {
                 bridge.dispatchEvent(new MessageEvent('message',event));
             };
             let blur = false, shader = 0, crop = 'idle', sharpening = 0;
+            let blurStrength = 23;
             let presetBaseline, globalPreset, currentLoad = 0, readyLoad = 0;
             window.reloadSeeks = [];
             window.fixturePosition = 0;
@@ -94,15 +95,16 @@ async function assertInsetFocus(control, accent) {
                 let globalPresetApplied = false;
                 if (!ready && loadId > currentLoad) {
                     currentLoad = loadId;
-                    if (presetBaseline) ({blur,shader,sharpening} = presetBaseline);
+                    if (presetBaseline) ({blur,shader,sharpening,blurStrength} = presetBaseline);
                     presetBaseline = null;
                     crop = 'idle';
                 }
                 if (ready && loadId === currentLoad && readyLoad !== loadId) {
                     readyLoad = loadId;
                     window.nativePresetLoads.push(loadId);
-                    presetBaseline = {blur,shader,sharpening};
-                    ({blur,shader,sharpening} = globalPreset ?? {blur:true,shader:0,sharpening:0});
+                    presetBaseline = {blur,shader,sharpening,blurStrength};
+                    ({blur,shader,sharpening,blurStrength} = globalPreset ?? {blur:true,shader:0,sharpening:0});
+                    blurStrength = globalPreset?.blurStrength ?? presetBaseline.blurStrength;
                     globalPresetApplied = Boolean(globalPreset);
                 }
                 send('mpv-event-video-ready',{ready,loadId,globalPresetApplied});
@@ -138,12 +140,13 @@ async function assertInsetFocus(control, accent) {
                     }
                     if (arg.startsWith('set-global-preset-')) {
                         const value = arg.slice('set-global-preset-'.length);
-                        const [shader, sharpening, blur] = value.split('-').map(Number);
-                        globalPreset = value ? {shader,sharpening,blur:blur === 1} : null;
+                        const [shader, sharpening, blur, blurStrength] = value.split('-').map(Number);
+                        globalPreset = value ? {shader,sharpening,blur:blur === 1,blurStrength} : null;
                         window.globalPresetUpdates.push(value);
                         return;
                     }
                     if (arg !== 'status') window.playerCalls.push(arg);
+                    if (arg.startsWith('blur-strength-')) blurStrength = Number(arg.slice(14));
                     if (arg === 'blur') blur = !blur;
                     if (arg === 'detect') {
                         if (crop === 'locked') crop = 'idle';
@@ -155,16 +158,17 @@ async function assertInsetFocus(control, accent) {
                     if (/^shader-[1-7]$/.test(arg)) shader = Number(arg.at(-1));
                     if (arg === 'upscaling-off') shader = 0;
                     if (/^sharpen-\d+$/.test(arg)) sharpening = Number(arg.slice(8));
-                    const preset = /^apply-preset-(\d+)-(\d+)-(\d+)-([01]):(.+)$/.exec(arg);
+                    const preset = /^apply-preset-(\d+)-(\d+)-(\d+)-([01])(?:-(\d+))?:(.+)$/.exec(arg);
                     if (preset && Number(preset[1]) === currentLoad && readyLoad === currentLoad) {
-                        presetBaseline ??= {blur,shader,sharpening};
+                        presetBaseline ??= {blur,shader,sharpening,blurStrength};
                         shader = Number(preset[2]);
                         sharpening = Number(preset[3]);
                         blur = preset[4] === '1';
-                        send('expanded-preset-applied', {loadId:currentLoad, key:preset[5]});
+                        blurStrength = preset[5] ? Number(preset[5]) : presetBaseline.blurStrength;
+                        send('expanded-preset-applied', {loadId:currentLoad, key:preset[6]});
                     }
                     if (arg === 'status') queueMicrotask(() => send('expanded-playback-status',{
-                        ready:true,loadId:window.fixtureStatusLoad ?? readyLoad,blur,shader,crop,sharpening,recovery:window.fixtureRecovery,sharpeningAvailable:!window.fixtureDisableSharpening,cropMessage:crop === 'locked' ?
+                        ready:true,loadId:window.fixtureStatusLoad ?? readyLoad,blur,shader,crop,sharpening,blurStrength,recovery:window.fixtureRecovery,sharpeningAvailable:!window.fixtureDisableSharpening,cropMessage:crop === 'locked' ?
                             'Black bars cropped. Ctrl+Shift+C restores the full frame.' :
                             crop === 'detecting' ? 'Detecting black bars. Keep the video playing.' : '',
                         report:{version:window.fixtureExpandedVersion,resolution:'1920 x 1080',codec:'h264',hardwareDecoder:'d3d11va',
@@ -172,7 +176,7 @@ async function assertInsetFocus(control, accent) {
                             details:{audio:'aac',ao:'wasapi',audioId:2,audioPts:80.25,avsync:-0.012,channels:2,sampleRate:48000,
                                 outputFormat:'float',outputRate:48000,outputChannels:2},
                             audioEvents:window.fixtureAudioEvents ?? [],
-                            bufferSeconds:2.4,recovery:window.fixtureRecovery,videoFilters:false,upscaling:shader ? 'FSR' : 'Off',borderBlur:blur,sharpening,
+                            bufferSeconds:2.4,recovery:window.fixtureRecovery,videoFilters:false,upscaling:shader ? 'FSR' : 'Off',borderBlur:blur,sharpening,blurStrength,
                             blackBarCrop:crop === 'locked',streamUrl:'https://example.invalid/private-token'}
                     }));
                 }
@@ -301,6 +305,17 @@ async function assertInsetFocus(control, accent) {
                 });
             }
         });
+        const strength = tools.getByRole('slider',{name:'Blur strength'});
+        assert.equal(await strength.inputValue(), '23');
+        const track = await strength.boundingBox();
+        await page.mouse.move(track.x + 7, track.y + track.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(track.x + track.width - 7, track.y + track.height / 2, {steps:5});
+        await page.waitForFunction(() => window.playerCalls.includes('blur-strength-50'));
+        await page.mouse.up();
+        assert.deepEqual(await geometry(), initial, 'Changing blur must keep the dialog steady');
+        await strength.press('Home');
+        await page.waitForFunction(() => window.playerCalls.includes('blur-strength-1'));
         const slider = await sharpening.boundingBox();
         const middle = slider.y + slider.height / 2;
         await page.mouse.move(slider.x + 7, middle);
@@ -418,7 +433,7 @@ async function assertInsetFocus(control, accent) {
         await page.keyboard.press('Home');
         await page.waitForFunction(() => window.playerCalls.includes('sharpen-0'));
         assert.equal(await sharpening.getAttribute('aria-valuetext'), 'Off');
-        assert.deepEqual(await page.evaluate(() => window.playerCalls.filter(call => !call.startsWith('sharpen-'))),
+        assert.deepEqual(await page.evaluate(() => window.playerCalls.filter(call => !call.startsWith('sharpen-') && !call.startsWith('blur-strength-'))),
             ['blur','detect','shader-7','detect','shader-4','upscaling-off']);
         await page.evaluate(() => { window.fixtureDisableSharpening = true; });
         await page.waitForFunction(() => document.querySelector('#expanded-playback-sharpening')?.disabled);
@@ -544,15 +559,17 @@ async function assertInsetFocus(control, accent) {
         await upscaling.selectOption('1');
         await tools.getByRole('button',{name:'Ambient Blur: Off'}).click();
         await tools.getByRole('button',{name:'Ambient Blur: On'}).waitFor();
+        await strength.fill('42');
         await sharpening.fill('75');
         await page.waitForFunction(() => window.playerCalls.includes('sharpen-75'));
         await savePreset();
         assert.deepEqual(await page.evaluate(key => JSON.parse(localStorage.getItem(key)), animeKey),
-            {shader:1,sharpening:75,blur:true});
+            {shader:1,sharpening:75,blur:true,blurStrength:42});
         await scope.selectOption(liveKey);
         await upscaling.selectOption('0');
         await tools.getByRole('button',{name:'Ambient Blur: On'}).click();
         await tools.getByRole('button',{name:'Ambient Blur: Off'}).waitFor();
+        await strength.fill('12');
         await sharpening.fill('30');
         await page.waitForFunction(() => window.playerCalls.includes('sharpen-30'));
         await savePreset();
@@ -565,11 +582,15 @@ async function assertInsetFocus(control, accent) {
             await tools.waitFor({state:'detached'});
             await toolsButton.waitFor();
         };
-        const waitLivePreset = async (mode, level, enabled) => {
+        const waitLivePreset = async (mode, level, enabled, radius) => {
             await page.waitForFunction(({mode, level}) =>
                 document.querySelector('#expanded-playback-upscaling')?.value === String(mode) &&
                 document.querySelector('#expanded-playback-sharpening')?.value === String(level), {mode, level});
             await tools.getByRole('button',{name:'Ambient Blur: ' + (enabled ? 'On' : 'Off')}).waitFor();
+            if (radius !== undefined) {
+                await page.waitForFunction(value =>
+                    document.querySelector('#expanded-playback-blur-strength')?.value === String(value), radius);
+            }
         };
         const startVideo = async (load, expected, key, {alreadyLoading = false, menuOpen = false} = {}) => {
             if (!alreadyLoading) await page.evaluate(load => window.fixtureVideoReady(false, load), load);
@@ -580,10 +601,10 @@ async function assertInsetFocus(control, accent) {
             await waitLivePreset(...expected);
             assert.equal(await scope.inputValue(), key);
         };
-        const originalGlobal = [7,20,false], editedGlobal = [0,30,false], defaultValues = [0,0,true];
+        const originalGlobal = [7,20,false,23], editedGlobal = [0,30,false,12], defaultValues = [0,0,true,23];
         assert.deepEqual(await page.evaluate(() => window.globalPresetUpdates), ['7-20-0'],
             'An existing Global preset is sent to the player when the UI starts');
-        const animeValues = [1,75,true];
+        const animeValues = [1,75,true,42];
         await startVideo(1, animeValues, animeKey);
         await page.evaluate(() => window.chrome.webview.dispatchEvent(new MessageEvent('message', {
             data:{args:['expanded-preset-applied', {loadId:0, key:'default'}]}
@@ -598,7 +619,7 @@ async function assertInsetFocus(control, accent) {
         };
         await stagePreset(liveKey, animeValues);
         await applyPreset.click();
-        await waitLivePreset(0, 30, false);
+        await waitLivePreset(...editedGlobal);
         await stagePreset(globalKey, editedGlobal);
         await tools.getByRole('button',{name:'Done'}).click();
         await page.keyboard.press('Alt+x');
@@ -609,11 +630,11 @@ async function assertInsetFocus(control, accent) {
         await waitLivePreset(...originalGlobal);
         await stagePreset(animeKey, originalGlobal);
         await applyPreset.click();
-        await waitLivePreset(1, 75, true);
+        await waitLivePreset(...animeValues);
         await sharpening.fill('45');
         await page.waitForFunction(() => window.playerCalls.includes('sharpen-45'));
         await applyPreset.click();
-        await waitLivePreset(1, 75, true);
+        await waitLivePreset(...animeValues);
         await tools.getByRole('button',{name:'Detect Black Bars'}).click();
         const restoreFrame = tools.getByRole('button',{name:'Restore Frame'});
         await restoreFrame.waitFor();
@@ -623,15 +644,15 @@ async function assertInsetFocus(control, accent) {
         assert.equal(await saveCurrent.isDisabled(), true);
         assert.equal(await clearPreset.isDisabled(), true);
         await applyPreset.click();
-        await waitLivePreset(0, 0, true);
+        await waitLivePreset(...defaultValues);
         await restoreFrame.waitFor();
         assert.deepEqual((await page.evaluate(() => window.playerCalls)).filter(action => action.startsWith('apply-preset-')).map(action => action.split(':')[0]),
-            ['apply-preset-1-1-75-1','apply-preset-1-0-30-0','apply-preset-1-7-20-0','apply-preset-1-1-75-1','apply-preset-1-1-75-1','apply-preset-1-0-0-1']);
+            ['apply-preset-1-1-75-1-42','apply-preset-1-0-30-0-12','apply-preset-1-7-20-0','apply-preset-1-1-75-1-42','apply-preset-1-1-75-1-42','apply-preset-1-0-0-1']);
         await stagePreset(animeKey, [0,0,true]);
         await applyPreset.click();
-        await waitLivePreset(1, 75, true);
+        await waitLivePreset(...animeValues);
         await page.evaluate(() => window.fixtureVideoReady(true, 1));
-        await waitLivePreset(1, 75, true);
+        await waitLivePreset(...animeValues);
         await navigatePlayer(playerPath('kitsu:2','kitsu:2:2','https://expanded-fixture.test/another-source.json'));
         await startVideo(2, animeValues, animeKey);
         await stagePreset(liveKey, animeValues);
@@ -640,7 +661,7 @@ async function assertInsetFocus(control, accent) {
         await stagePreset(globalKey, editedGlobal);
         await savePreset();
         await waitLivePreset(...editedGlobal);
-        assert.deepEqual(await page.evaluate(() => window.globalPresetUpdates), ['7-20-0','0-30-0']);
+        assert.deepEqual(await page.evaluate(() => window.globalPresetUpdates), ['7-20-0','0-30-0-12']);
         await startVideo(3, animeValues, animeKey, {menuOpen:true});
         await page.evaluate(() => window.fixtureVideoReady(false, 4));
         await navigatePlayer(playerPath('tt1234567','tt1234567:1:1'));
@@ -672,8 +693,8 @@ async function assertInsetFocus(control, accent) {
         });
         await startVideo(7, defaultValues, defaultKey, {alreadyLoading:true, menuOpen:true});
         assert.deepEqual(await page.evaluate(() => window.nativePresetLoads), [1,2,3,4,5,6,7]);
-        assert.deepEqual(await page.evaluate(() => window.globalPresetUpdates), ['7-20-0','0-30-0','']);
-        await page.evaluate(key => localStorage.setItem(key, '{"shader":99,"sharpening":123,"blur":false}'), globalKey);
+        assert.deepEqual(await page.evaluate(() => window.globalPresetUpdates), ['7-20-0','0-30-0-12','']);
+        await page.evaluate(key => localStorage.setItem(key, '{"shader":7,"sharpening":123,"blur":false,"blurStrength":51}'), globalKey);
         await page.reload();
         await toolsButton.waitFor();
         await startVideo(1, defaultValues, defaultKey);
@@ -739,6 +760,7 @@ async function assertInsetFocus(control, accent) {
         await tools.getByRole('button',{name:'Copy playback report'}).click();
         await page.waitForFunction(() => window.copiedReport?.includes('Most recent stall'));
         const saved = await page.evaluate(() => window.copiedReport);
+        assert.match(saved, /Blur strength: 23/);
         assert.match(saved, /Automatic recovery attempts: 0/);
         assert.match(saved, /91\.250 s/);
         assert.match(saved, /125\.130 s/);

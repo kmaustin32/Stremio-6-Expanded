@@ -15,6 +15,15 @@ const RECOVERY: &str = "expanded_playback_recovery.lua";
 const SHARPENER: &str = "ExpandedSharpness.glsl";
 const SHARPNESS_PARAM: &str = "ExpandedSharpness/amount";
 const MAX_SHARPENING: u8 = 150;
+const BLUR_RADIUS: &str = "background-blur-radius";
+
+fn parse_blur_strength(value: &str) -> Result<u8> {
+    value
+        .parse::<u8>()
+        .ok()
+        .filter(|value| (1..=50).contains(value))
+        .context("Invalid blur strength")
+}
 
 pub fn resume_reloaded_video(mpv: &Mpv, position_ms: u64) -> Result<()> {
     let position = position_ms as f64 / 1000.0;
@@ -60,12 +69,14 @@ struct PlaybackPreset {
     shader: usize,
     sharpening: u8,
     blur: bool,
+    blur_strength: Option<u8>,
 }
 
 const DEFAULT_PLAYBACK_PRESET: PlaybackPreset = PlaybackPreset {
     shader: 0,
     sharpening: 0,
     blur: true,
+    blur_strength: None,
 };
 
 pub struct Playback {
@@ -79,6 +90,7 @@ struct PresetBaseline {
     shaders: String,
     shader_options: String,
     border_background: String,
+    blur_radius: f64,
 }
 
 impl PresetBaseline {
@@ -87,12 +99,14 @@ impl PresetBaseline {
             shaders: mpv.get_property("glsl-shaders")?,
             shader_options: mpv.get_property("glsl-shader-opts")?,
             border_background: mpv.get_property("border-background")?,
+            blur_radius: mpv.get_property(BLUR_RADIUS)?,
         })
     }
 
     fn restore(&self, mpv: &Mpv) -> Result<()> {
         mpv.set_property("glsl-shader-opts", self.shader_options.as_str())?;
         mpv.set_property("glsl-shaders", self.shaders.as_str())?;
+        mpv.set_property(BLUR_RADIUS, self.blur_radius)?;
         mpv.set_property("border-background", self.border_background.as_str())?;
         Ok(())
     }
@@ -265,6 +279,7 @@ impl Playback {
         } else {
             0
         };
+        let blur_strength = mpv.get_property::<f64>(BLUR_RADIUS).ok();
         let blur = mpv
             .get_property::<String>("border-background")
             .is_ok_and(|mode| mode == "blur");
@@ -345,10 +360,11 @@ impl Playback {
                 "upscaling": shader_name,
                 "sharpening": sharpening,
                 "borderBlur": blur,
+                "blurStrength": blur_strength,
                 "blackBarCrop": crop_active,
             })
         });
-        json!({"ready": ready, "blur": blur, "shader": shader, "crop": crop,
+        json!({"ready": ready, "blur": blur, "blurStrength": blur_strength, "shader": shader, "crop": crop,
             "cropMessage": detector["message"], "sharpeningAvailable": sharpening_available,
             "sharpening": sharpening, "recovery": recovery, "report": report})
     }
@@ -403,11 +419,13 @@ impl Playback {
             Some("1") => true,
             _ => return Err(anyhow!("Invalid preset ambient blur")),
         };
+        let blur_strength = parts.next().map(parse_blur_strength).transpose()?;
         anyhow::ensure!(parts.next().is_none(), "Invalid playback preset");
         Ok(PlaybackPreset {
             shader,
             sharpening,
             blur,
+            blur_strength,
         })
     }
 
@@ -420,7 +438,14 @@ impl Playback {
             .get_property::<String>("current-vo")
             .is_ok_and(|vo| vo == "gpu-next");
         let before = PresetBaseline::capture(mpv)?;
+        // Older presets and Default inherit the original mpv.conf radius, even
+        // when replacing a preset that supplied a different strength.
+        let radius = preset
+            .blur_strength
+            .map(f64::from)
+            .unwrap_or_else(|| self.preset_baseline.as_ref().unwrap_or(&before).blur_radius);
         let result = (|| {
+            mpv.set_property(BLUR_RADIUS, radius)?;
             self.set_upscaling(mpv, files)?;
             self.set_sharpening(mpv, if gpu_next { preset.sharpening } else { 0 })?;
             mpv.set_property(
@@ -474,6 +499,10 @@ impl Playback {
                 }
             }
             "detect" => mpv.command("script-message-to", &["fork_bar_detection", "detect"])?,
+            action if action.starts_with("blur-strength-") => {
+                let strength = parse_blur_strength(&action["blur-strength-".len()..])?;
+                mpv.set_property(BLUR_RADIUS, f64::from(strength))?;
+            }
             "blur" => {
                 let enabled = mpv.get_property::<String>("border-background")? != "blur";
                 let mode = if enabled { "blur" } else { "color" };
@@ -672,15 +701,26 @@ mod tests {
             .unwrap();
         mpv.set_property("border-background", "color").unwrap();
         let original_shaders = Playback::active_shaders(&mpv);
-        for invalid in ["8-40-1", "7-151-1", "7-40-on", "7-40-1-extra"] {
+        mpv.set_property(BLUR_RADIUS, 23.5_f64).unwrap();
+        let radius = || mpv.get_property::<f64>(BLUR_RADIUS).unwrap();
+        for invalid in [
+            "8-40-1",
+            "7-151-1",
+            "7-40-on",
+            "7-40-1-extra",
+            "7-40-1-0",
+            "7-40-1-51",
+            "7-40-1-2-3",
+        ] {
             assert!(playback.set_global_preset(invalid).is_err());
             assert!(playback.preset_baseline.is_none());
             assert!(playback.global_preset.is_none());
             assert_eq!(Playback::active_shaders(&mpv), original_shaders);
         }
         playback
-            .apply_preset(&mpv, playback.parse_preset("7-120-1").unwrap())
+            .apply_preset(&mpv, playback.parse_preset("7-120-1-50").unwrap())
             .unwrap();
+        assert_eq!(radius(), 50.0);
         assert!(playback.preset_baseline.is_some());
         assert_eq!(playback.shader(&Playback::active_shaders(&mpv)).0, 7);
         assert_eq!(
@@ -691,8 +731,14 @@ mod tests {
         playback
             .apply_preset(&mpv, playback.parse_preset("1-80-0").unwrap())
             .unwrap();
+        assert_eq!(radius(), 23.5);
+        playback
+            .apply_preset(&mpv, playback.parse_preset("1-80-0-1").unwrap())
+            .unwrap();
+        assert_eq!(radius(), 1.0);
         assert_eq!(playback.shader(&Playback::active_shaders(&mpv)).0, 1);
         playback.restore_preset_baseline(&mpv).unwrap();
+        assert_eq!(radius(), 23.5);
         assert_eq!(Playback::active_shaders(&mpv), original_shaders);
         assert_eq!(
             mpv.get_property::<String>("border-background").unwrap(),

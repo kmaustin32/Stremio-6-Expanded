@@ -4,6 +4,11 @@ A Windows fork of [Stremio's official Rust shell](https://github.com/Stremio/str
 
 [**Download for Windows x64**](https://github.com/kmaustin32/Stremio-6-Expanded/releases/latest) · [All releases](https://github.com/kmaustin32/Stremio-6-Expanded/releases)
 
+## What's new in 5.4.0
+
+- Open **Playback Tools** with **Alt+X** and drag **Blur strength** from **1** to **50** to adjust the background live, including while paused. Higher values soften the borders more. The slider works independently of the **Ambient blur** switch.
+- **Save current preset** stores the strength separately for Anime, Live Action and Global. Older presets and Default use the configured mpv radius (20 by default). The playback report shows the current strength.
+
 ## What's new in 5.3.8
 
 - Playback Tools selects your saved **Anime** or **Live Action** preset for each video. It uses **Global** when the category is unknown or has no saved preset, then **Default** if Global is missing.
@@ -141,7 +146,7 @@ Open **Playback Tools** above the seek bar for ambient border blur, black-bar de
 
 For audio dropouts, copy the report before switching videos. It shows the output format and up to 24 recent audio events, including buffer underruns, device list changes and output reconfiguration. The times are relative to the report. Bluetooth interruptions after Windows receives the audio may leave no event in mpv.
 
-Set up blur, upscaling and Enhancement, then choose **Anime**, **Live Action** or **Global** under **Playback preset** and click **Save current preset**. The player honors your manual Library assignments first. It can also use anime IDs, the Library's anime index and public Cinemeta genres. If the local lists and anime index cannot identify an IMDb title, the lookup sends its ID and media type to Cinemeta.
+Set up Ambient blur, Blur strength, upscaling and Enhancement, then choose **Anime**, **Live Action** or **Global** under **Playback preset** and click **Save current preset**. The player honors your manual Library assignments first. It can also use anime IDs, the Library's anime index and public Cinemeta genres. If the local lists and anime index cannot identify an IMDb title, the lookup sends its ID and media type to Cinemeta.
 
 The player starts with Global or Default while it checks the category. A manual **Apply preset** takes priority for the rest of that video. **Clear preset** removes the saved settings for future videos.
 

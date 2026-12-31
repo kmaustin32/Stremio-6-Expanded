@@ -54,6 +54,8 @@
             const preset = JSON.parse(preference(key) || 'null');
             return Number.isInteger(preset?.shader) && preset.shader >= 0 && preset.shader < presetNames.length &&
                 Number.isInteger(preset.sharpening) && preset.sharpening >= 0 && preset.sharpening <= 150 &&
+                (preset.blurStrength === undefined || (Number.isInteger(preset.blurStrength) &&
+                    preset.blurStrength >= 1 && preset.blurStrength <= 50)) &&
                 typeof preset.blur === 'boolean' ? preset : null;
         } catch {return null;}
     }
@@ -109,7 +111,9 @@
 
     function presetValue(preset) {
         const {shader, sharpening, blur} = preset;
-        return [shader, sharpening, Number(blur)].join('-');
+        const values = [shader, sharpening, Number(blur)];
+        if (preset.blurStrength !== undefined) values.push(preset.blurStrength);
+        return values.join('-');
     }
 
     function syncGlobalPreset() {
@@ -258,6 +262,7 @@
             'Upscaling: ' + report.upscaling,
             'Enhancement: ' + (Number.isFinite(report.sharpening) ? report.sharpening + '%' : 'Unavailable'),
             'Ambient blur: ' + yesNo(report.borderBlur),
+            'Blur strength: ' + (report.blurStrength ?? 'Unavailable'),
             'Black-bar crop: ' + yesNo(report.blackBarCrop),
             'Recovery state: ' + (report.recovery?.state || 'Unavailable'),
             'Automatic recovery attempts: ' + number(report.recovery?.attempts),
@@ -332,40 +337,61 @@
         shader.append(...presetNames.map((name, index) => new Option(name, index)), new Option('Custom shaders', '-1'));
         shader.lastElementChild.disabled = true;
         shader.addEventListener('change', () => operate(shader.value === '0' ? 'upscaling-off' : 'shader-' + shader.value));
-        const sharpening = element('input');
-        sharpening.type = 'range';
-        sharpening.id = 'expanded-playback-sharpening';
-        sharpening.min = '0';
-        sharpening.max = '150';
-        sharpening.value = '0';
-        sharpening.disabled = true;
-        const sharpeningLabel = element('label', 'Enhancement');
-        sharpeningLabel.htmlFor = sharpening.id;
-        const sharpeningValue = element('span');
-        sharpeningValue.setAttribute('aria-hidden', 'true');
-        const sharpeningControl = element('div');
-        sharpeningControl.className = 'expanded-playback-sharpening';
-        sharpeningControl.append(sharpening, sharpeningValue);
-        const showSharpeningValue = () => {
-            const value = sharpening.value + '%';
-            sharpeningValue.textContent = value;
-            const fill = sharpening.valueAsNumber * 100 / Number(sharpening.max);
-            sharpening.style.setProperty('--expanded-sharpening-fill', fill + '%');
-            sharpening.setAttribute('aria-valuetext', sharpening.valueAsNumber ? value : 'Off');
+        function slider(name, labelText, min, max, command, suffix = '') {
+            const input = element('input');
+            input.type = 'range';
+            input.id = 'expanded-playback-' + name;
+            input.min = min;
+            input.max = max;
+            input.value = min;
+            input.disabled = true;
+            const label = element('label', labelText);
+            label.htmlFor = input.id;
+            const value = element('span');
+            value.setAttribute('aria-hidden', 'true');
+            const control = element('div');
+            control.className = 'expanded-playback-slider';
+            control.append(input, value);
+            function display() {
+                value.textContent = input.value + suffix;
+                const fill = (input.valueAsNumber - min) * 100 / (max - min);
+                input.style.setProperty('--expanded-sharpening-fill', fill + '%');
+                input.setAttribute('aria-valuetext', input.valueAsNumber ? value.textContent : 'Off');
+            }
+            display();
+            let frame;
+            function cancel() {
+                cancelAnimationFrame(frame);
+                frame = undefined;
+            }
+            function apply() {
+                if (frame === undefined) return;
+                cancel();
+                send(playerCommand, command + input.value);
+            }
+            input.addEventListener('input', () => {
+                display();
+                frame ??= requestAnimationFrame(apply);
+            });
+            input.addEventListener('change', apply);
+            function update(amount, available) {
+                input.disabled = !available;
+                if (frame !== undefined || input.matches(':active') || !Number.isFinite(amount)) return;
+                const next = String(Math.min(max, Math.max(min, Math.round(amount))));
+                if (input.value !== next) {
+                    input.value = next;
+                    display();
+                }
+            }
+            return {input, row:field(label, control), apply, cancel, update};
+        }
+        const strength = slider('blur-strength', 'Blur strength', 1, 50, 'blur-strength-');
+        const enhancement = slider('sharpening', 'Enhancement', 0, 150, 'sharpen-', '%');
+        const sharpening = enhancement.input;
+        const applySliders = () => {
+            strength.apply();
+            enhancement.apply();
         };
-        showSharpeningValue();
-        let sharpenFrame;
-        const applySharpening = () => {
-            if (sharpenFrame === undefined) return;
-            cancelAnimationFrame(sharpenFrame);
-            sharpenFrame = undefined;
-            send(playerCommand, 'sharpen-' + sharpening.value);
-        };
-        sharpening.addEventListener('input', () => {
-            showSharpeningValue();
-            sharpenFrame ??= requestAnimationFrame(applySharpening);
-        });
-        sharpening.addEventListener('change', applySharpening);
         const fallback = element('textarea');
         fallback.readOnly = true;
         fallback.hidden = true;
@@ -443,15 +469,15 @@
         function applySelectedPreset() {
             const preset = selectedPreset();
             if (!canApplyPreset(preset)) return;
-            applySharpening();
+            applySliders();
             playerLoad.manualPreset = true;
             operate(presetCommand(playerLoad.id, scope.value, preset));
         }
         const applySaved = button('Apply preset', applySelectedPreset);
         const saveDefault = button('Save current preset', () => {
-            applySharpening();
+            applySliders();
             const preset = {shader:Number(shader.value), sharpening:sharpening.valueAsNumber,
-                blur:blur.getAttribute('aria-pressed') === 'true'};
+                blurStrength:strength.input.valueAsNumber, blur:blur.getAttribute('aria-pressed') === 'true'};
             savePreset(preset);
         });
         const clearDefault = button('Clear preset', () => savePreset(null));
@@ -477,13 +503,14 @@
         function updatePresetButtons(preset = selectedPreset()) {
             const isDefault = scope.value === 'default';
             applySaved.disabled = !canApplyPreset(preset);
-            saveDefault.disabled = isDefault || !videoStatus?.ready || videoStatus.shader < 0;
+            saveDefault.disabled = isDefault || !videoStatus?.ready || videoStatus.shader < 0 || strength.input.disabled;
             clearDefault.disabled = isDefault || !preset;
         }
         function showSavedPreset() {
             const preset = selectedPreset();
             presetSummary.textContent = preset
-                ? presetNames[preset.shader] + ' / ' + preset.sharpening + '% / Blur ' + (preset.blur ? 'On' : 'Off')
+                ? presetNames[preset.shader] + ' / ' + preset.sharpening + '% / Blur ' + (preset.blur ? 'On' : 'Off') +
+                    ' (' + (preset.blurStrength ?? 'mpv.conf') + ')'
                 : 'No preset saved';
             updatePresetButtons(preset);
         }
@@ -495,8 +522,8 @@
         };
         popup.resetForVideo = () => {
             popup.stagedPreset = false;
-            cancelAnimationFrame(sharpenFrame);
-            sharpenFrame = undefined;
+            strength.cancel();
+            enhancement.cancel();
             scope.value = activeScope();
             feedback = '';
             reloadVideo.hidden = true;
@@ -506,18 +533,12 @@
         };
         const show = status => {
             videoStatus = status;
-            updatePresetButtons();
             blur.disabled = shader.disabled = copy.disabled = !status.ready;
             crop.disabled = !status.ready || status.crop === 'detecting';
-            sharpening.disabled = !status.ready || !status.sharpeningAvailable;
+            strength.update(status.blurStrength, status.ready && Number.isFinite(status.blurStrength));
+            enhancement.update(status.sharpening ?? 0, status.ready && status.sharpeningAvailable);
+            updatePresetButtons();
             sharpening.title = status.ready && !status.sharpeningAvailable ? 'Enhancement requires GPU Next.' : '';
-            if (sharpenFrame === undefined && !sharpening.matches(':active')) {
-                const value = String(status.sharpening ?? 0);
-                if (sharpening.value !== value) {
-                    sharpening.value = value;
-                    showSharpeningValue();
-                }
-            }
             if (status.ready) {
                 const blurLabel = status.blur ? 'On' : 'Off';
                 if (blur.textContent !== blurLabel) {
@@ -560,9 +581,10 @@
         presetControls.append(scope, presetSummary, presetActions);
         fields.append(
             field(element('span', 'Ambient blur'), blur),
+            strength.row,
             field(element('span', 'Black bars'), crop),
             field(shaderLabel, selectWrap),
-            field(sharpeningLabel, sharpeningControl),
+            enhancement.row,
             field(element('span', 'Automatic playback recovery'), automaticRecovery),
             field(presetLabel, presetControls)
         );
@@ -584,7 +606,8 @@
         const timer = setInterval(refresh, 750);
         popup.dispose = () => {
             clearInterval(timer);
-            cancelAnimationFrame(sharpenFrame);
+            strength.cancel();
+            enhancement.cancel();
             if (popup.open && popup.isConnected) popup.close();
             popup.remove();
             if (playbackDialog === popup) playbackDialog = undefined;
@@ -794,7 +817,7 @@
                 transform: translateY(-70%) rotate(45deg);
                 pointer-events: none;
             }
-            .expanded-playback-sharpening {
+            .expanded-playback-slider {
                 display: grid;
                 grid-template-columns: minmax(0, 1fr) 4ch;
                 align-items: center;
@@ -803,7 +826,7 @@
                 font-variant-numeric: tabular-nums;
                 text-align: end;
             }
-            .expanded-playback-sharpening input {
+            .expanded-playback-slider input {
                 appearance: none;
                 inline-size: 100%;
                 min-inline-size: 0;
@@ -815,15 +838,15 @@
                 cursor: pointer;
                 --expanded-sharpening-direction: to right;
             }
-            .expanded-playback-sharpening input:dir(rtl) { --expanded-sharpening-direction: to left; }
-            .expanded-playback-sharpening input::-webkit-slider-runnable-track {
+            .expanded-playback-slider input:dir(rtl) { --expanded-sharpening-direction: to left; }
+            .expanded-playback-slider input::-webkit-slider-runnable-track {
                 block-size: .25rem;
                 border-radius: 1rem;
                 background: linear-gradient(var(--expanded-sharpening-direction),
                     var(--expanded-accent) 0 var(--expanded-sharpening-fill),
                     var(--expanded-line) var(--expanded-sharpening-fill) 100%);
             }
-            .expanded-playback-sharpening input::-webkit-slider-thumb {
+            .expanded-playback-slider input::-webkit-slider-thumb {
                 appearance: none;
                 inline-size: .9rem;
                 block-size: .9rem;
@@ -831,7 +854,7 @@
                 border-radius: 50%;
                 background: var(--expanded-accent);
             }
-            .expanded-playback-sharpening input:disabled { opacity: .55; cursor: default; }
+            .expanded-playback-slider input:disabled { opacity: .55; cursor: default; }
             .expanded-playback-messages {
                 block-size: 2.7rem;
                 overflow: auto;
